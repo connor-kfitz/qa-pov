@@ -8,17 +8,18 @@ import { playwrightReportSchema } from "@/lib/plan-schema";
 import { resolveRunPath, toRunRelativePath } from "@/lib/run-files";
 import { runPlaywright } from "@/runner/playwright";
 import { EnvProblemError } from "@/runner/prepare";
+import { signInEnv } from "@/runner/session";
 import type { ReportedTest, StepInput } from "@/types/runner.types";
 
 const artifactTypes = ["video", "screenshot", "trace"] as const;
 const maxErrorChars = 2000;
 
-export async function runTests({ run, app, runDir }: StepInput) {
+export async function runTests({ run, app, runDir, secrets }: StepInput) {
   const reportFile = path.join(runDir, "report.json");
   await rm(reportFile, { force: true });
   await rm(path.join(runDir, "test-results"), { recursive: true, force: true });
 
-  const exitCode = await runPlaywright(["test"], { QA_APP: app.slug, QA_RUN_DIR: runDir, QA_ROOT: process.cwd() });
+  const exitCode = await runPlaywright(["test"], signInEnv(app, runDir, secrets));
   const raw = await readFile(reportFile, "utf8").catch(() => null);
   if (!raw) throw new Error(`Playwright didn't write a report (exit code ${exitCode})`);
 

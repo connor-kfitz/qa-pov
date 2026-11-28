@@ -4,7 +4,6 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { eq } from "drizzle-orm";
 import { db, schema } from "@/db";
-import { bypassSecret } from "@/lib/app-config";
 import { diffSummary, exportSnapshot, fetchOrigin, isAncestor, resolveRef } from "@/lib/git";
 import { shortSha, truncate } from "@/lib/helpers";
 import { snapshotDir } from "@/lib/run-files";
@@ -15,8 +14,8 @@ export class EnvProblemError extends Error {}
 
 const maxDiffChars = 60_000;
 
-export async function prepare({ run, app, runDir }: StepInput): Promise<RunContext> {
-  await checkEnv(app);
+export async function prepare({ run, app, runDir, secrets }: StepInput): Promise<RunContext> {
+  await checkEnv(app, secrets);
 
   await fetchOrigin(app.repoPath);
   const deployed = await resolveRef(app.repoPath, run.compareRef ?? app.compareBranch);
@@ -72,8 +71,9 @@ async function writeSnapshot(app: AppConfig, sha: string, codeDir: string, patch
   if (patch) await writeFile(path.join(codeDir, ".qa-pov-diff.patch"), patch);
 }
 
-async function checkEnv(app: AppConfig) {
-  const secret = bypassSecret(app);
+async function checkEnv(app: AppConfig, secrets: Record<string, string>) {
+  const secret = app.bypassSecretEnv ? secrets[app.bypassSecretEnv] : null;
+  if (app.bypassSecretEnv && !secret) throw new EnvProblemError("Add the Vercel bypass secret on the project's edit page");
   const headers: Record<string, string> = secret ? { "x-vercel-protection-bypass": secret } : {};
 
   const response = await fetch(app.baseUrl, { headers, redirect: "manual", signal: AbortSignal.timeout(30_000) }).catch((err: unknown) => {

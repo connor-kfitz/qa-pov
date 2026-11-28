@@ -23,7 +23,7 @@ Plan: [QA App Plan Review](https://claude.ai/artifact/XWZi3GomHJMzTEJXZttHN4)
 ```bash
 pnpm install
 pnpm exec playwright install chromium
-cp .env.example .env        # fill in test logins
+cp .env.example .env        # DATABASE_URL; logins are added in the dashboard
 pnpm db:up                  # Postgres on localhost:5433
 pnpm db:generate && pnpm db:migrate
 ```
@@ -61,8 +61,8 @@ step that failed or any earlier one.
 
 | Path | What |
 |---|---|
-| `qa-apps/<slug>.json` | Per-app config: base URL, repo, roles. No secrets; roles name env vars. |
-| `src/db/schema.ts` | Tables: `apps`, `runs`, `test_cases`, `artifacts` |
+| `qa-apps/<slug>.json` | Per-app config: base URL, repo, roles. No secrets; roles name the stored logins they use. |
+| `src/db/schema.ts` | Tables: `apps`, `project_secrets`, `runs`, `test_cases`, `claude_calls`, `artifacts` |
 | `src/app/` | Dashboard: projects (side nav), runs as a tree per project (`/projects/<slug>`), run and test detail, new run; `/artifacts/<id>` serves videos, screenshots, traces |
 | `src/lib/` | Config and plan schemas (Zod), run queries, runner launcher; pure helpers in `helpers.ts` |
 | `src/types/` | All named types: `shared.types.ts`, `dashboard.types.ts`, `runner.types.ts` |
@@ -73,3 +73,10 @@ step that failed or any earlier one.
 
 Claude never sees passwords: prompts name a role ("as admin") and specs load
 the saved session for that role.
+
+Test logins and Vercel bypass secrets are entered on a project's edit page and
+stored in `project_secrets`, encrypted with AES-256-GCM (a random nonce per
+value, bound to its project and name). The key is `QA_SECRET_KEY` in `.env`,
+generated the first time a login is saved; keep it, or the saved logins can't
+be decrypted. The runner decrypts them only to sign in. Logins left in `.env`
+from before this can be moved with `pnpm secrets:import`.

@@ -4,6 +4,7 @@ import { mkdirSync } from "node:fs";
 import type { Page } from "@playwright/test";
 import { authStatePath, loadAppConfigSync } from "../src/lib/app-config";
 import { test as setup } from "./fixtures";
+import { signIn } from "./sign-in";
 
 const slug = process.env.QA_APP!;
 const app = loadAppConfigSync(slug);
@@ -26,20 +27,9 @@ for (const [role, cfg] of Object.entries(app.roles)) {
   setup(`sign in as ${role}`, async ({ page }) => {
     const email = process.env[cfg.emailEnv];
     const password = process.env[cfg.passwordEnv];
-    if (!email || !password) throw new Error(`Set ${cfg.emailEnv} and ${cfg.passwordEnv} in .env`);
+    if (!email || !password) throw new Error(`No saved login for ${role}. Add it on the project's edit page.`);
 
-    await page.goto(cfg.loginUrl);
-    const loginPath = new URL(page.url()).pathname;
-
-    const emailField = cfg.selectors?.email ? page.locator(cfg.selectors.email) : page.getByRole("textbox", { name: /^e-?mail( address)?$/i });
-    const passwordField = cfg.selectors?.password ? page.locator(cfg.selectors.password) : page.getByRole("textbox", { name: /^password$/i });
-    const submit = cfg.selectors?.submit ? page.locator(cfg.selectors.submit) : page.getByRole("button", { name: /sign in|log in|login/i });
-
-    await emailField.fill(email);
-    await passwordField.fill(password);
-    await submit.click();
-    await page.waitForURL((url) => url.pathname !== loginPath);
-
+    await signIn(page, cfg, email, password);
     await saveState(page, role);
   });
 }

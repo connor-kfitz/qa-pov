@@ -19,7 +19,7 @@ const repairTimeoutMs = 30 * 60_000;
 const maxErrorChars = 4000;
 const evidenceNames = ["screenshot", "error-context"];
 
-export async function repair({ run, app, runDir }: StepInput) {
+export async function repair({ run, app, runDir, secrets }: StepInput) {
   const failed = await db
     .select()
     .from(schema.testCases)
@@ -36,7 +36,7 @@ export async function repair({ run, app, runDir }: StepInput) {
   const originalsDir = path.join(repairDir, "originals");
   await rm(repairDir, { recursive: true, force: true });
   await mkdir(originalsDir, { recursive: true });
-  const env = runnerEnv(app, runDir);
+  const env = runnerEnv(app, runDir, secrets);
 
   const results = await readReport(path.join(runDir, "report.json"));
   const targets: RepairTarget[] = failed.map((testCase) => {

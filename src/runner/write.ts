@@ -10,20 +10,20 @@ import { toRunRelativePath } from "@/lib/run-files";
 import { askClaude } from "@/runner/claude";
 import { runPlaywright } from "@/runner/playwright";
 import { buildWritePrompt } from "@/runner/prompts";
-import { fixtureImport, runnerEnv, sessionAllowedTools, sessionTools, verifyCommand, writeBrowserConfig } from "@/runner/session";
+import { fixtureImport, runnerEnv, sessionAllowedTools, sessionTools, signInEnv, verifyCommand, writeBrowserConfig } from "@/runner/session";
 import type { RunContext, SpecTarget, StepInput, WriteReport } from "@/types/runner.types";
 
 const writeTimeoutMs = 30 * 60_000;
 
-export async function write({ run, app, runDir }: StepInput, context: RunContext | null) {
+export async function write({ run, app, runDir, secrets }: StepInput, context: RunContext | null) {
   const testsDir = path.join(runDir, "tests");
   const writeDir = path.join(runDir, "write");
   await rm(testsDir, { recursive: true, force: true });
   await mkdir(testsDir, { recursive: true });
   await mkdir(writeDir, { recursive: true });
-  const env = runnerEnv(app, runDir);
+  const env = runnerEnv(app, runDir, secrets);
 
-  if ((await runPlaywright(["test", "--project", "setup", "--reporter=line"], env)) !== 0) throw new Error("Signing in failed; see the log above");
+  if ((await runPlaywright(["test", "--project", "setup", "--reporter=line"], signInEnv(app, runDir, secrets))) !== 0) throw new Error("Signing in failed; see the log above");
 
   const cases = await db.select().from(schema.testCases).where(eq(schema.testCases.runId, run.id)).orderBy(asc(schema.testCases.createdAt), asc(schema.testCases.title));
   if (cases.length === 0) throw new Error("No planned test cases to write");

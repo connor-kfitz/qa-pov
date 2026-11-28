@@ -2,18 +2,19 @@
 
 import Link from "next/link";
 
-import { useActionState, useState, type ChangeEvent } from "react";
-import { createProject, updateProject } from "@/app/actions";
+import { useActionState, useState, useTransition, type ChangeEvent } from "react";
+import { createProject, testLogin, updateProject } from "@/app/actions";
 import { Field, FormError, inputClass } from "@/components/form";
 import { buttonClass } from "@/components/page-header";
 import { bypassSecretEnvName, resolveRoleEnv, savedSecretMask, slugify } from "@/lib/helpers";
-import type { EditableProject, FormState, RoleRow } from "@/types/dashboard.types";
+import type { EditableProject, FormState, RoleRow, TestLoginRequest } from "@/types/dashboard.types";
+import type { LoginCheckResult } from "@/types/shared.types";
 
 const secondaryButtonClass = "inline-flex items-center justify-center rounded-md border px-3 py-1.5 text-sm font-medium hover:bg-hover";
 
 export function ProjectForm({ project }: { project?: EditableProject }) {
   const config = project?.config;
-  const envSet = project?.envSet ?? {};
+  const savedSecrets = project?.savedSecrets ?? {};
   const emails = project?.emails ?? {};
   const [state, formAction, pending] = useActionState<FormState, FormData>(config ? updateProject.bind(null, config.slug) : createProject, {});
   const [fields, setFields] = useState({
@@ -34,13 +35,13 @@ export function ProjectForm({ project }: { project?: EditableProject }) {
             loginUrl: saved?.loginUrl ?? "/login",
             skip: !saved,
             email: saved ? (emails[saved.emailEnv] ?? "") : "",
-            password: saved && envSet[saved.passwordEnv] ? savedSecretMask : ""
+            password: saved && savedSecrets[saved.passwordEnv] ? savedSecretMask : ""
           }
         })
       : [{ key: 0, name: "admin", loginUrl: "/login", skip: false, email: "", password: "" }]
   );
   const [protectedPreview, setProtectedPreview] = useState(Boolean(config?.bypassSecretEnv));
-  const [bypassSecret, setBypassSecret] = useState(config?.bypassSecretEnv && envSet[config.bypassSecretEnv] ? savedSecretMask : "");
+  const [bypassSecret, setBypassSecret] = useState(config?.bypassSecretEnv && savedSecrets[config.bypassSecretEnv] ? savedSecretMask : "");
   const slug = config?.slug ?? slugify(fields.name);
   const bypassEnv = config?.bypassSecretEnv ?? bypassSecretEnvName(slug || "project");
 
@@ -67,7 +68,7 @@ export function ProjectForm({ project }: { project?: EditableProject }) {
             name="bypassSecret"
             label="Bypass secret"
             envName={bypassEnv}
-            saved={envSet[bypassEnv] ?? false}
+            saved={savedSecrets[bypassEnv] ?? false}
             value={bypassSecret}
             onChange={setBypassSecret}
           />
@@ -90,7 +91,7 @@ export function ProjectForm({ project }: { project?: EditableProject }) {
       <fieldset className="flex flex-col gap-3">
         <legend className="mb-1 text-sm font-medium">
           Roles
-          <span className="ml-2 font-normal text-muted">Tests sign in once per role. Logins are saved to your local .env, never to the project file.</span>
+          <span className="ml-2 font-normal text-muted">Tests sign in once per role. Logins are encrypted in the local database, never written to the project file.</span>
         </legend>
         {roles.map((role) => {
           const previous = role.originalName ? config?.roles[role.originalName] : undefined;
@@ -115,7 +116,7 @@ export function ProjectForm({ project }: { project?: EditableProject }) {
                     label="Login email"
                     type="email"
                     envName={env.emailEnv}
-                    saved={envSet[env.emailEnv] ?? false}
+                    saved={savedSecrets[env.emailEnv] ?? false}
                     value={role.email}
                     onChange={(email) => updateRole(role.key, { email })}
                   />
@@ -123,16 +124,32 @@ export function ProjectForm({ project }: { project?: EditableProject }) {
                     id={`password-${role.key}`}
                     label="Password"
                     envName={env.passwordEnv}
-                    saved={envSet[env.passwordEnv] ?? false}
+                    saved={savedSecrets[env.passwordEnv] ?? false}
                     value={role.password}
                     onChange={(password) => updateRole(role.key, { password })}
                   />
                 </div>
               )}
-              <label className="flex w-fit cursor-pointer items-center gap-2 text-xs text-muted">
-                <input type="checkbox" checked={role.skip} onChange={(event) => updateRole(role.key, { skip: event.target.checked })} className="accent-foreground"/>
-                No login (public pages)
-              </label>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <label className="flex w-fit cursor-pointer items-center gap-2 text-xs text-muted">
+                  <input type="checkbox" checked={role.skip} onChange={(event) => updateRole(role.key, { skip: event.target.checked })} className="accent-foreground"/>
+                  No login (public pages)
+                </label>
+                {!role.skip && (
+                  <TestLoginButton
+                    request={{
+                      slug: config?.slug ?? null,
+                      originalRole: role.originalName ?? null,
+                      baseUrl: fields.baseUrl,
+                      loginUrl: role.loginUrl,
+                      email: role.email,
+                      password: role.password,
+                      protectedPreview,
+                      bypassSecret
+                    }}
+                  />
+                )}
+              </div>
             </div>
           );
         })}
@@ -158,6 +175,28 @@ export function ProjectForm({ project }: { project?: EditableProject }) {
         )}
       </div>
     </form>
+  );
+}
+
+function TestLoginButton({ request }: { request: TestLoginRequest }) {
+  const [checked, setChecked] = useState<{ request: string; result: LoginCheckResult } | null>(null);
+  const [pending, startTransition] = useTransition();
+  const current = JSON.stringify(request);
+  const result = checked?.request === current ? checked.result : null;
+
+  const runCheck = () =>
+    startTransition(async () => {
+      const outcome = await testLogin(request);
+      setChecked({ request: current, result: outcome });
+    });
+
+  return (
+    <div className="flex flex-wrap items-center justify-end gap-3">
+      {result && !pending && <span className={`text-xs ${result.ok ? "text-emerald-700 dark:text-emerald-400" : "text-red-700 dark:text-red-300"}`}>{result.message}</span>}
+      <button type="button" onClick={runCheck} disabled={pending} className={`${secondaryButtonClass} disabled:opacity-60`}>
+        {pending ? "Signing in…" : "Test login"}
+      </button>
+    </div>
   );
 }
 

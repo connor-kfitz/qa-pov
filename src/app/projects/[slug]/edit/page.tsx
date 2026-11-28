@@ -3,8 +3,10 @@ import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { PageHeader, Skeleton } from "@/components/page-header";
 import { ProjectForm } from "@/components/project-form";
+import { findApp } from "@/db/apps";
 import { loadAppConfig } from "@/lib/app-config";
-import { envIsSet, envValues } from "@/lib/env-file";
+import { secretEnvNames } from "@/lib/helpers";
+import { getSecrets, secretStatus } from "@/lib/secrets";
 
 export default function EditProjectPage({ params }: PageProps<"/projects/[slug]/edit">) {
   return (
@@ -20,9 +22,9 @@ async function EditProject({ params }: { params: Promise<{ slug: string }> }) {
   const config = await loadAppConfig(slug).catch(() => null);
   if (!config) notFound();
 
-  const loginRoles = Object.values(config.roles).flatMap((role) => ("skip" in role ? [] : [role]));
-  const emailNames = loginRoles.map((role) => role.emailEnv);
-  const secretNames = [config.bypassSecretEnv, ...loginRoles.map((role) => role.passwordEnv)].filter((name): name is string => Boolean(name));
+  const app = await findApp(slug);
+  const emailNames = Object.values(config.roles).flatMap((role) => ("skip" in role ? [] : [role.emailEnv]));
+  const [savedSecrets, emails] = await Promise.all([secretStatus(app?.id ?? null, secretEnvNames(config)), app ? getSecrets(app.id, emailNames).catch(() => ({})) : {}]);
 
   return (
     <>
@@ -34,7 +36,7 @@ async function EditProject({ params }: { params: Promise<{ slug: string }> }) {
         ]}
         description="Changes apply to future runs; past runs keep the settings they ran with. Saved passwords stay hidden; type over one to replace it."
       />
-      <ProjectForm project={{ config, envSet: envIsSet([...emailNames, ...secretNames]), emails: envValues(emailNames) }}/>
+      <ProjectForm project={{ config, savedSecrets, emails }}/>
     </>
   );
 }

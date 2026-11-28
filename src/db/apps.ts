@@ -1,6 +1,12 @@
+import { eq } from "drizzle-orm";
 import { db, schema } from "@/db";
 
 import type { AppConfig } from "@/types/shared.types";
+
+export async function findApp(slug: string) {
+  const [row] = await db.select().from(schema.apps).where(eq(schema.apps.slug, slug));
+  return row ?? null;
+}
 
 export async function upsertApp(app: AppConfig) {
   const [row] = await db

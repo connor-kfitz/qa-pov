@@ -4,16 +4,17 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { db, schema } from "@/db";
-import { upsertApp } from "@/db/apps";
+import { findApp, upsertApp } from "@/db/apps";
 import { loadAppConfig, saveAppConfig, saveNewAppConfig } from "@/lib/app-config";
-import { updateEnvFile } from "@/lib/env-file";
-import { claudeSteps, modelChoices, retrySteps, runSteps, slugify, stepLabel } from "@/lib/helpers";
+import { claudeSteps, modelChoices, retrySteps, runSteps, savedSecretMask, secretEnvNames, slugify, stepLabel } from "@/lib/helpers";
 import { launchRunner } from "@/lib/launch-runner";
+import { checkLogin } from "@/lib/login-check";
 import { buildAppConfig, parseProjectForm, secretUpdates } from "@/lib/project-input";
 import { launchNextQueuedRun, markRunCancelled, requeueRun } from "@/lib/run-queue";
 import { getRun } from "@/lib/runs";
-import type { FormState, ProjectInput } from "@/types/dashboard.types";
-import type { AppConfig, StepModels } from "@/types/shared.types";
+import { getSecrets, pruneSecrets, saveSecrets } from "@/lib/secrets";
+import type { FormState, ProjectInput, TestLoginRequest } from "@/types/dashboard.types";
+import type { AppConfig, LoginCheckResult, StepModels } from "@/types/shared.types";
 
 const startRunSchema = z.object({
   app: z.string().min(1, "Pick a project."),
@@ -108,7 +109,8 @@ export async function createProject(_prev: FormState, formData: FormData): Promi
 
   const config = buildAppConfig(slug, input, null);
   if (await loadAppConfig(slug).catch(() => null)) return { error: `A project with the slug "${slug}" already exists.` };
-  const saved = await saveSecrets(config, input);
+  const appRow = await upsertApp(config);
+  const saved = await storeLogins(config, input, appRow.id);
   if (saved.error) return saved;
 
   try {
@@ -117,7 +119,6 @@ export async function createProject(_prev: FormState, formData: FormData): Promi
     if ((err as NodeJS.ErrnoException).code === "EEXIST") return { error: `A project with the slug "${slug}" already exists.` };
     throw err;
   }
-  await upsertApp(config);
   revalidatePath("/", "layout");
   redirect(`/projects/${slug}`);
 }
@@ -130,19 +131,58 @@ export async function updateProject(slug: string, _prev: FormState, formData: Fo
   if (typeof input === "string") return { error: input };
 
   const config = buildAppConfig(slug, input, existing);
-  const saved = await saveSecrets(config, input);
+  const appRow = await upsertApp(config);
+  const saved = await storeLogins(config, input, appRow.id);
   if (saved.error) return saved;
   await saveAppConfig(config);
-  await upsertApp(config);
   revalidatePath("/", "layout");
   redirect(`/projects/${slug}`);
 }
 
-async function saveSecrets(config: AppConfig, input: ProjectInput): Promise<FormState> {
+const testLoginSchema = z.object({
+  slug: z.string().nullable(),
+  originalRole: z.string().nullable(),
+  baseUrl: z.url("Add a full Live URL first."),
+  loginUrl: z.string().trim(),
+  email: z.email("Add a login email first."),
+  password: z.string().min(1, "Add a password first."),
+  protectedPreview: z.boolean(),
+  bypassSecret: z.string()
+});
+
+export async function testLogin(request: TestLoginRequest): Promise<LoginCheckResult> {
+  const parsed = testLoginSchema.safeParse(request);
+  if (!parsed.success) return { ok: false, message: parsed.error.issues[0].message };
+
+  const input = parsed.data;
+  const existing = input.slug ? await loadAppConfig(input.slug).catch(() => null) : null;
+  const savedRole = input.originalRole ? existing?.roles[input.originalRole] : undefined;
+  const savedLogin = savedRole && !("skip" in savedRole) ? savedRole : undefined;
+  const appRow = existing ? await findApp(existing.slug) : null;
+  let saved: Record<string, string> = {}
   try {
-    await updateEnvFile(secretUpdates(config, input, process.env));
+    saved = appRow && existing ? await getSecrets(appRow.id, secretEnvNames(existing)) : {}
+  } catch (err) {
+    return { ok: false, message: err instanceof Error ? err.message : "Couldn't read the saved logins." };
+  }
+
+  const password = input.password === savedSecretMask ? savedLogin && saved[savedLogin.passwordEnv] : input.password;
+  if (!password) return { ok: false, message: "No saved password for this role yet. Type one in to test it." };
+
+  const savedBypass = existing?.bypassSecretEnv ? saved[existing.bypassSecretEnv] : undefined;
+  const bypassSecret = input.protectedPreview ? (input.bypassSecret === savedSecretMask ? savedBypass : input.bypassSecret) || null : null;
+  if (input.protectedPreview && !bypassSecret) return { ok: false, message: "Add the Vercel bypass secret first." };
+
+  return checkLogin({ baseUrl: input.baseUrl, loginUrl: input.loginUrl || "/login", selectors: savedLogin?.selectors, email: input.email, password, bypassSecret });
+}
+
+async function storeLogins(config: AppConfig, input: ProjectInput, appId: string): Promise<FormState> {
+  try {
+    const names = secretEnvNames(config);
+    await saveSecrets(appId, secretUpdates(config, input, await getSecrets(appId, names)));
+    await pruneSecrets(appId, names);
     return {}
   } catch (err) {
-    return { error: err instanceof Error ? err.message : "Couldn't save the credentials to .env." };
+    return { error: err instanceof Error ? err.message : "Couldn't save the logins." };
   }
 }

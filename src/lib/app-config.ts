@@ -59,7 +59,7 @@ export function loadAppConfigSync(slug: string): AppConfig {
 export function bypassSecret(app: AppConfig) {
   if (!app.bypassSecretEnv) return null;
   const secret = process.env[app.bypassSecretEnv];
-  if (!secret) throw new Error(`Set ${app.bypassSecretEnv} in .env`);
+  if (!secret) throw new Error(`No Vercel bypass secret for ${app.slug}. Add it on the project's edit page.`);
   return secret;
 }
 

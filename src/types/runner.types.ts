@@ -75,6 +75,7 @@ export interface StepInput {
   run: Run;
   app: AppConfig;
   runDir: string;
+  secrets: Record<string, string>;
 }
 
 export type PlanParseResult = { ok: true; plan: TestPlan; droppedEdgeCases: number } | { ok: false; error: string };

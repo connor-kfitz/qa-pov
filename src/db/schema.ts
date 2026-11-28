@@ -1,4 +1,4 @@
-import { boolean, doublePrecision, integer, jsonb, pgEnum, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { boolean, doublePrecision, integer, jsonb, pgEnum, pgTable, text, timestamp, unique, uuid } from "drizzle-orm/pg-core";
 import type { StepModels } from "@/types/shared.types";
 
 export const scenarioEnum = pgEnum("scenario", ["codebase", "feature"]);
@@ -19,6 +19,16 @@ export const apps = pgTable("apps", {
   repoPath: text("repo_path").notNull(),
   createdAt: createdAt()
 });
+
+export const projectSecrets = pgTable("project_secrets", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  appId: uuid("app_id").notNull().references(() => apps.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  ciphertext: text("ciphertext").notNull(),
+  iv: text("iv").notNull(),
+  authTag: text("auth_tag").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow()
+}, (table) => [unique("project_secrets_app_name").on(table.appId, table.name)]);
 
 export const runs = pgTable("runs", {
   id: uuid("id").primaryKey().defaultRandom(),

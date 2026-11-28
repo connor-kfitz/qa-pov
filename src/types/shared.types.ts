@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import type { apps, artifacts, claudeCalls, depthEnum, runs, scenarioEnum, testCases } from "@/db/schema";
+import type { apps, artifacts, claudeCalls, depthEnum, projectSecrets, runs, scenarioEnum, testCases } from "@/db/schema";
 import type { appConfigSchema, roleSchema } from "@/lib/app-config";
 
 export type App = typeof apps.$inferSelect;
@@ -7,6 +7,7 @@ export type Run = typeof runs.$inferSelect;
 export type TestCase = typeof testCases.$inferSelect;
 export type Artifact = typeof artifacts.$inferSelect;
 export type ClaudeCall = typeof claudeCalls.$inferSelect;
+export type ProjectSecret = typeof projectSecrets.$inferSelect;
 
 export type Scenario = (typeof scenarioEnum.enumValues)[number];
 export type Depth = (typeof depthEnum.enumValues)[number];
@@ -22,3 +23,18 @@ export type StepModels = Partial<Record<ClaudeStep, ModelChoice>>;
 
 export type AppConfig = z.infer<typeof appConfigSchema>;
 export type RoleConfig = z.infer<typeof roleSchema>;
+export type LoginRoleConfig = Extract<RoleConfig, { loginUrl: string }>;
+
+export interface LoginCheckInput {
+  baseUrl: string;
+  loginUrl: string;
+  selectors?: LoginRoleConfig["selectors"];
+  email: string;
+  password: string;
+  bypassSecret: string | null;
+}
+
+export interface LoginCheckResult {
+  ok: boolean;
+  message: string;
+}

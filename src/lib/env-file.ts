@@ -5,21 +5,11 @@ import { projectRoot } from "@/lib/app-config";
 
 const envPath = path.join(projectRoot, ".env");
 
-export function envIsSet(names: string[]) {
-  return Object.fromEntries(names.map((name) => [name, Boolean(process.env[name])]));
-}
-
-export function envValues(names: string[]) {
-  return Object.fromEntries(names.flatMap((name) => (process.env[name] ? [[name, process.env[name]]] : [])));
-}
-
 export async function updateEnvFile(updates: Record<string, string>) {
   const entries = Object.entries(updates);
   if (entries.length === 0) return;
 
-  const current = await readFile(envPath, "utf8").catch(() => "");
-  const lines = current.length > 0 ? current.replace(/\r?\n$/, "").split(/\r?\n/) : [];
-
+  const lines = await readEnvLines();
   for (const [name, value] of entries) {
     const line = `${name}=${quoteEnvValue(value)}`;
     const index = lines.findIndex((existing) => existing.startsWith(`${name}=`));
@@ -29,6 +19,18 @@ export async function updateEnvFile(updates: Record<string, string>) {
   }
 
   await writeFile(envPath, `${lines.join("\n")}\n`);
+}
+
+export async function removeEnvLines(names: string[]) {
+  const lines = await readEnvLines();
+  const kept = lines.filter((line) => !names.some((name) => line.startsWith(`${name}=`)));
+  await writeFile(envPath, `${kept.join("\n")}\n`);
+  for (const name of names) delete process.env[name];
+}
+
+async function readEnvLines() {
+  const current = await readFile(envPath, "utf8").catch(() => "");
+  return current.length > 0 ? current.replace(/\r?\n$/, "").split(/\r?\n/) : [];
 }
 
 function quoteEnvValue(value: string) {

@@ -3,7 +3,7 @@ import type { ZodType } from "zod";
 import { testPlanSchema } from "@/lib/plan-schema";
 import type { CommitOption, DiffLine, NavBranch, NavLocation, NavRun, ProjectRun, RefSuggestion, RunCostSample, RunDraft, RunEstimate, RunGroup, StepCosts, StepState } from "@/types/dashboard.types";
 import type { PlanParseResult, PlaywrightReport, ReportSuite, ReportedTest } from "@/types/runner.types";
-import type { CaseCounts, ClaudeCall, ClaudeStep, Depth, ModelChoice, RoleConfig, Run, RunScope, RunStatus, StepModels, TestCase } from "@/types/shared.types";
+import type { AppConfig, CaseCounts, ClaudeCall, ClaudeStep, Depth, ModelChoice, RoleConfig, Run, RunScope, RunStatus, StepModels, TestCase } from "@/types/shared.types";
 
 export const runSteps = ["preparing", "planning", "writing", "running", "repairing", "saving"] as const satisfies RunStatus[];
 export const claudeSteps = ["planning", "writing", "repairing"] as const satisfies ClaudeStep[];
@@ -335,6 +335,15 @@ export function roleEnvNames(slug: string, role: string) {
 
 export function resolveRoleEnv(slug: string, roleName: string, previous: RoleConfig | undefined) {
   return previous && !("skip" in previous) ? { emailEnv: previous.emailEnv, passwordEnv: previous.passwordEnv } : roleEnvNames(slug, roleName);
+}
+
+export function loginEnvNames(config: AppConfig) {
+  return Object.values(config.roles).flatMap((role) => ("skip" in role ? [] : [role.emailEnv, role.passwordEnv]));
+}
+
+export function secretEnvNames(config: AppConfig) {
+  const logins = loginEnvNames(config);
+  return config.bypassSecretEnv ? [...logins, config.bypassSecretEnv] : logins;
 }
 
 export function bypassSecretEnvName(slug: string) {

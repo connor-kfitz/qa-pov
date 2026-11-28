@@ -8,9 +8,10 @@ import { and, eq, inArray } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { upsertApp } from "@/db/apps";
 import { loadAppConfig } from "@/lib/app-config";
-import { claudeSteps, defaultStepModels, modelChoices, runSteps } from "@/lib/helpers";
+import { claudeSteps, defaultStepModels, modelChoices, runSteps, secretEnvNames } from "@/lib/helpers";
 import { snapshotDir } from "@/lib/run-files";
 import { acquireRunLock, launchNextQueuedRun, releaseRunLock, requeueRun } from "@/lib/run-queue";
+import { getSecrets } from "@/lib/secrets";
 import { killChildren } from "@/runner/children";
 import { plan } from "@/runner/plan";
 import { EnvProblemError, prepare, restoreSnapshot } from "@/runner/prepare";
@@ -164,7 +165,8 @@ async function execute(run: Run, from: RunStatus, finish: () => Promise<void>) {
       .returning({ id: schema.runs.id });
 
   const [appRow] = await db.select().from(schema.apps).where(eq(schema.apps.id, run.appId));
-  const input = { run, app: await loadAppConfig(appRow.slug), runDir }
+  const app = await loadAppConfig(appRow.slug);
+  const input = { run, app, runDir, secrets: await getSecrets(appRow.id, secretEnvNames(app)) }
   let context: RunContext | null = from === "preparing" ? null : await loadContext(runDir);
   if (context && (from === "planning" || from === "writing")) await restoreSnapshot(input.app, context, runDir);
 

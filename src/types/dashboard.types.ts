@@ -120,9 +120,20 @@ export interface RoleRow {
 
 export type ProjectInput = z.infer<typeof projectInputSchema>;
 
+export interface TestLoginRequest {
+  slug: string | null;
+  originalRole: string | null;
+  baseUrl: string;
+  loginUrl: string;
+  email: string;
+  password: string;
+  protectedPreview: boolean;
+  bypassSecret: string;
+}
+
 export interface EditableProject {
   config: AppConfig;
-  envSet: Record<string, boolean>;
+  savedSecrets: Record<string, boolean>;
   emails: Record<string, string>;
 }
 
