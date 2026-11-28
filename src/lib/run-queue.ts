@@ -29,13 +29,20 @@ export async function requeueRun(id: string, from: RunStatus, onlyIf: RunStatus[
   return updated.length > 0;
 }
 
+const pausedSuffix = "Cancelled while paused";
+
 export async function markRunCancelled(id: string) {
   const [cancelled] = await db
     .update(schema.runs)
-    .set({ status: "cancelled", error: sql`${schema.runs.status}::text || ': Cancelled from the dashboard'`, finishedAt: new Date() })
-    .where(and(eq(schema.runs.id, id), inArray(schema.runs.status, ["queued", ...runSteps])))
+    .set({
+      status: "cancelled",
+      error: sql`case when ${schema.runs.status} = 'paused' then ${schema.runs.retryFrom}::text || ${`: ${pausedSuffix}`} else ${schema.runs.status}::text || ': Cancelled from the dashboard' end`,
+      retryFrom: null,
+      finishedAt: new Date()
+    })
+    .where(and(eq(schema.runs.id, id), inArray(schema.runs.status, ["queued", "paused", ...runSteps])))
     .returning({ error: schema.runs.error });
-  return cancelled ? { wasRunning: !cancelled.error?.startsWith("queued:") } : null;
+  return cancelled ? { wasRunning: !cancelled.error?.startsWith("queued:") && !cancelled.error?.endsWith(pausedSuffix) } : null;
 }
 
 export async function launchNextQueuedRun() {

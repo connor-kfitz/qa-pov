@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 import type { z } from "zod";
+import type { editedCaseSchema } from "@/lib/plan-schema";
 import type { projectInputSchema } from "@/lib/project-input";
-import type { App, AppConfig, ClaudeStep, Depth, Run, RunStatus, Scenario, StepModels, TestCase } from "@/types/shared.types";
+import type { App, AppConfig, ClaudeStep, Depth, GateStep, Run, RunStatus, Scenario, StepModels, TestCase } from "@/types/shared.types";
 
 export interface FormState {
   error?: string;
@@ -76,6 +77,7 @@ export interface AppOption {
   baseUrl: string;
   compareBranch: string;
   roles: string[];
+  pauseBefore: GateStep[];
   branches: string[];
   commits: CommitOption[];
 }
@@ -167,4 +169,16 @@ export interface ChoiceProps {
 
 export type Tone = "neutral" | "progress" | "success" | "danger" | "warning" | "info";
 
-export type StepState = "done" | "current" | "failed" | "blocked" | "cancelled" | "pending";
+export type StepState = "done" | "current" | "paused" | "failed" | "blocked" | "cancelled" | "pending";
+
+export type EditedCase = z.infer<typeof editedCaseSchema>;
+
+export interface CaseDraft {
+  key: string;
+  id?: string;
+  title: string;
+  role: string;
+  kind: "base" | "edge";
+  steps: string;
+  expected: string;
+}

@@ -1,9 +1,10 @@
 import { boolean, doublePrecision, integer, jsonb, pgEnum, pgTable, text, timestamp, unique, uuid } from "drizzle-orm/pg-core";
-import type { StepModels } from "@/types/shared.types";
+import type { TestPlan } from "@/types/runner.types";
+import type { GateStep, StepModels } from "@/types/shared.types";
 
 export const scenarioEnum = pgEnum("scenario", ["codebase", "feature"]);
 export const depthEnum = pgEnum("depth", ["base", "base_edge"]);
-export const runStatusEnum = pgEnum("run_status", ["queued", "preparing", "planning", "writing", "running", "repairing", "saving", "done", "failed", "blocked", "cancelled"]);
+export const runStatusEnum = pgEnum("run_status", ["queued", "preparing", "planning", "writing", "running", "repairing", "saving", "paused", "done", "failed", "blocked", "cancelled"]);
 export const caseKindEnum = pgEnum("case_kind", ["base", "edge"]);
 export const caseStatusEnum = pgEnum("case_status", ["planned", "written", "passed", "failed", "flaky", "skipped"]);
 export const verdictEnum = pgEnum("verdict", ["app_bug", "bad_test", "env_problem"]);
@@ -38,6 +39,7 @@ export const runs = pgTable("runs", {
   maxTests: integer("max_tests"),
   foundCases: integer("found_cases"),
   models: jsonb("models").$type<StepModels>().notNull().default({}),
+  pauseBefore: jsonb("pause_before").$type<GateStep[]>().notNull().default([]),
   compareRef: text("compare_ref"),
   featureRef: text("feature_ref"),
   status: runStatusEnum("status").notNull().default("queued"),
@@ -47,7 +49,7 @@ export const runs = pgTable("runs", {
   deployedCommitStart: text("deployed_commit_start"),
   deployedCommitEnd: text("deployed_commit_end"),
   envChanged: boolean("env_changed").notNull().default(false),
-  plan: jsonb("plan"),
+  plan: jsonb("plan").$type<TestPlan>(),
   createdAt: createdAt(),
   startedAt: timestamp("started_at", { withTimezone: true }),
   finishedAt: timestamp("finished_at", { withTimezone: true })

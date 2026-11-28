@@ -9,6 +9,10 @@ export const plannedCaseSchema = z.object({
   expected: z.string().min(1)
 });
 
+export const editedCaseSchema = plannedCaseSchema.extend({
+  id: z.uuid().optional()
+});
+
 export const testPlanSchema = z.object({
   cases: z.array(plannedCaseSchema).min(1)
 });

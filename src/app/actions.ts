@@ -6,12 +6,13 @@ import { z } from "zod";
 import { db, schema } from "@/db";
 import { findApp, upsertApp } from "@/db/apps";
 import { loadAppConfig, saveAppConfig, saveNewAppConfig } from "@/lib/app-config";
-import { claudeSteps, modelChoices, retrySteps, runSteps, savedSecretMask, secretEnvNames, slugify, stepLabel } from "@/lib/helpers";
+import { claudeSteps, modelChoices, parseGates, pausedGate, retrySteps, runSteps, savedSecretMask, secretEnvNames, slugify, stepLabel } from "@/lib/helpers";
 import { launchRunner } from "@/lib/launch-runner";
 import { checkLogin } from "@/lib/login-check";
+import { editedCaseSchema } from "@/lib/plan-schema";
 import { buildAppConfig, parseProjectForm, secretUpdates } from "@/lib/project-input";
 import { launchNextQueuedRun, markRunCancelled, requeueRun } from "@/lib/run-queue";
-import { getRun } from "@/lib/runs";
+import { getRun, updatePlannedCases } from "@/lib/runs";
 import { getSecrets, pruneSecrets, saveSecrets } from "@/lib/secrets";
 import type { FormState, ProjectInput, TestLoginRequest } from "@/types/dashboard.types";
 import type { AppConfig, LoginCheckResult, StepModels } from "@/types/shared.types";
@@ -53,6 +54,7 @@ export async function startRun(_prev: FormState, formData: FormData): Promise<Fo
       depth: input.depth,
       maxTests: input.maxTests === "" ? null : input.maxTests,
       models,
+      pauseBefore: parseGates(formData.getAll("pauseBefore")),
       compareRef: input.compareRef || app.compareBranch,
       featureRef: input.scenario === "feature" ? input.featureRef : null
     })
@@ -80,6 +82,67 @@ export async function retryRun(_prev: FormState, formData: FormData): Promise<Fo
 
   launchRunner(runId);
   revalidatePath("/", "layout");
+  return {}
+}
+
+const continueRunSchema = z.object({
+  runId: z.uuid()
+});
+
+export async function continueRun(_prev: FormState, formData: FormData): Promise<FormState> {
+  const parsed = continueRunSchema.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) return { error: "Pick a run to continue." };
+  return resumeRun(parsed.data.runId);
+}
+
+async function resumeRun(runId: string): Promise<FormState> {
+  const found = await getRun(runId);
+  const gate = found ? pausedGate(found.run) : null;
+  if (!gate) return { error: "This run isn't paused." };
+  if (!(await requeueRun(runId, gate, ["paused"]))) return { error: "This run was already continued." };
+
+  launchRunner(runId);
+  revalidatePath("/", "layout");
+  return {}
+}
+
+const casePlanSchema = z.object({
+  runId: z.uuid(),
+  intent: z.enum(["save", "continue"]),
+  cases: z.string()
+});
+
+const caseFieldNeeds: Record<string, string> = {
+  title: "a title",
+  role: "a role",
+  kind: "a kind",
+  steps: "at least one step",
+  expected: "an expected result"
+}
+
+export async function saveCasePlan(_prev: FormState, formData: FormData): Promise<FormState> {
+  const parsed = casePlanSchema.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) return { error: "Couldn't read the plan." };
+
+  const { runId, intent } = parsed.data;
+  const cases = z.array(editedCaseSchema).safeParse(JSON.parse(parsed.data.cases));
+  if (!cases.success) {
+    const [index, field] = cases.error.issues[0].path;
+    return { error: typeof index === "number" ? `Case ${index + 1} needs ${caseFieldNeeds[String(field)] ?? "a fix"}.` : "Couldn't read the plan." };
+  }
+  if (cases.data.length === 0) return { error: "Keep at least one case so there's something to write." };
+
+  const found = await getRun(runId);
+  if (!found) return { error: "This run no longer exists." };
+  const roles = Object.keys((await loadAppConfig(found.app.slug)).roles);
+  const badRole = cases.data.findIndex((testCase) => !roles.includes(testCase.role));
+  if (badRole !== -1) return { error: `Case ${badRole + 1} uses a role this project doesn't have.` };
+
+  const failed = await updatePlannedCases(runId, cases.data);
+  if (failed) return { error: failed };
+  if (intent === "continue") return resumeRun(runId);
+
+  revalidatePath(`/projects/${found.app.slug}/runs/${runId}`);
   return {}
 }
 

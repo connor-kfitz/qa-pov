@@ -3,6 +3,7 @@ import path from "node:path";
 import { readFileSync } from "node:fs";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { z } from "zod";
+import { gateSteps } from "@/lib/helpers";
 import type { AppConfig } from "@/types/shared.types";
 
 export const roleSchema = z.union([
@@ -23,6 +24,7 @@ export const appConfigSchema = z.object({
   repoPath: z.string(),
   compareBranch: z.string().default("develop"),
   bypassSecretEnv: z.string().optional(),
+  pauseBefore: z.array(z.enum(gateSteps)).optional(),
   roles: z.record(z.string(), roleSchema)
 });
 

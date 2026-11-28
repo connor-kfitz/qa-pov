@@ -8,7 +8,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { upsertApp } from "@/db/apps";
 import { loadAppConfig } from "@/lib/app-config";
-import { claudeSteps, defaultStepModels, modelChoices, runSteps, secretEnvNames } from "@/lib/helpers";
+import { claudeSteps, defaultStepModels, gateSteps, gatesLabel, modelChoices, parseGates, runSteps, secretEnvNames, stepLabel } from "@/lib/helpers";
 import { snapshotDir } from "@/lib/run-files";
 import { acquireRunLock, launchNextQueuedRun, releaseRunLock, requeueRun } from "@/lib/run-queue";
 import { getSecrets } from "@/lib/secrets";
@@ -20,7 +20,7 @@ import { runTests } from "@/runner/run";
 import { save } from "@/runner/save";
 import { write } from "@/runner/write";
 import type { RunContext } from "@/types/runner.types";
-import type { Depth, ModelChoice, Run, RunStatus, Scenario, StepModels } from "@/types/shared.types";
+import type { Depth, GateStep, ModelChoice, Run, RunStatus, Scenario, StepModels } from "@/types/shared.types";
 
 const { values } = parseArgs({
   options: {
@@ -34,7 +34,8 @@ const { values } = parseArgs({
     from: { type: "string" },
     "plan-model": { type: "string" },
     "write-model": { type: "string" },
-    "repair-model": { type: "string" }
+    "repair-model": { type: "string" },
+    "pause-before": { type: "string" }
   }
 });
 
@@ -92,6 +93,7 @@ async function createRun() {
       depth,
       maxTests: values.max ? Number(values.max) : null,
       models,
+      pauseBefore: parsePauseFlag(app.pauseBefore ?? []),
       compareRef: values.compare ?? app.compareBranch,
       featureRef: values.feature ?? null
     })
@@ -112,15 +114,26 @@ function parseModelFlags() {
   return models;
 }
 
-async function queueExisting(id: string, from: RunStatus | undefined, holdsLock: boolean) {
+function parsePauseFlag(projectDefault: GateStep[]) {
+  const flag = values["pause-before"];
+  if (flag === undefined) return projectDefault;
+  if (flag === "none") return [];
+  const names = flag.split(",").map((name) => name.trim());
+  const gates = parseGates(names);
+  if (gates.length !== names.length) throw new Error(`--pause-before takes a comma-separated list of ${gateSteps.join(", ")}, or none`);
+  return gates;
+}
+
+async function queueExisting(id: string, requestedFrom: RunStatus | undefined, holdsLock: boolean) {
   const [run] = await db.select().from(schema.runs).where(eq(schema.runs.id, id));
   if (!run) throw new Error(`Run ${id} not found`);
+  const from = requestedFrom ?? (run.status === "paused" ? (run.retryFrom ?? undefined) : undefined);
   if (!from) {
     if (run.status !== "queued") throw new Error(`Run ${id} is ${run.status}, not queued; retry it with --from <step>`);
     return id;
   }
 
-  const retryable: RunStatus[] = holdsLock ? schema.runStatusEnum.enumValues : ["queued", "done", "failed", "blocked", "cancelled"];
+  const retryable: RunStatus[] = holdsLock ? schema.runStatusEnum.enumValues : ["queued", "paused", "done", "failed", "blocked", "cancelled"];
   if (!(await requeueRun(id, from, retryable))) throw new Error(`Run ${id} is ${run.status} in another runner; wait for it to finish`);
   return id;
 }
@@ -155,7 +168,7 @@ async function loadContext(runDir: string): Promise<RunContext | null> {
 async function execute(run: Run, from: RunStatus, finish: () => Promise<void>) {
   const runDir = path.resolve("runs", run.id);
   await mkdir(path.join(runDir, "tests"), { recursive: true });
-  console.log(`Run ${run.id} started (${run.scenario}, ${run.depth}${from === "preparing" ? "" : `, from ${from}`}) → ${runDir}`);
+  console.log(`Run ${run.id} started (${run.scenario}, ${run.depth}${from === "preparing" ? "" : `, from ${from}`}, pauses before: ${gatesLabel(run.pauseBefore)}) → ${runDir}`);
 
   const updateWhileActive = (values: Partial<typeof schema.runs.$inferInsert>) =>
     db
@@ -204,6 +217,10 @@ async function execute(run: Run, from: RunStatus, finish: () => Promise<void>) {
 
   try {
     for (const [status, step] of steps.slice(start)) {
+      if (status !== from && run.pauseBefore.some((gate) => gate === status)) {
+        if ((await updateWhileActive({ status: "paused", retryFrom: status })).length > 0) console.log(`${new Date().toISOString()} paused before ${stepLabel(status)}; press Continue on the run page to resume`);
+        return;
+      }
       current = status;
       if ((await updateWhileActive({ status, error: null })).length === 0) {
         console.log(`Run ${run.id} was cancelled before ${status}`);

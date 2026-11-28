@@ -4,7 +4,7 @@ import Link from "next/link";
 
 import { useActionState, useState, useTransition, type ChangeEvent } from "react";
 import { createProject, testLogin, updateProject } from "@/app/actions";
-import { Field, FormError, inputClass } from "@/components/form";
+import { Field, FormError, GateChoices, inputClass } from "@/components/form";
 import { buttonClass } from "@/components/page-header";
 import { bypassSecretEnvName, resolveRoleEnv, savedSecretMask, slugify } from "@/lib/helpers";
 import type { EditableProject, FormState, RoleRow, TestLoginRequest } from "@/types/dashboard.types";
@@ -159,6 +159,8 @@ export function ProjectForm({ project }: { project?: EditableProject }) {
           </button>
         </div>
       </fieldset>
+
+      <GateChoices defaultValue={config?.pauseBefore ?? []} hint="Default for new runs of this project; each run can change it."/>
 
       <input type="hidden" name="roles" value={JSON.stringify(roles.map(({ originalName, name, loginUrl, skip, email, password }) => ({ originalName, name, loginUrl, skip, email, password })))}/>
 

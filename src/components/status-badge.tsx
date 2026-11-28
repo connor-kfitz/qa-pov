@@ -27,6 +27,7 @@ const runStatuses: Record<RunStatus, [string, Tone]> = {
   running: ["Running", "progress"],
   repairing: ["Repairing", "progress"],
   saving: ["Saving", "progress"],
+  paused: ["Paused", "info"],
   done: ["Done", "success"],
   failed: ["Failed", "danger"],
   blocked: ["Blocked", "warning"],

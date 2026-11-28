@@ -6,11 +6,14 @@ import { connection } from "next/server";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { CancelRunForm } from "@/components/cancel-run-form";
 import { CaseSummary } from "@/components/case-summary";
+import { ContinueRunForm } from "@/components/continue-run-form";
 import { PageHeader, Section, Skeleton, panelClass } from "@/components/page-header";
+import { PlanEditor } from "@/components/plan-editor";
 import { RetryRunForm } from "@/components/retry-run-form";
 import { RunSteps } from "@/components/run-steps";
 import { CaseStatusBadge, RunStatusBadge, VerdictBadge } from "@/components/status-badge";
-import { costByStep, countByStatus, deployedCommitLabel, depthLabel, failedStep, formatCost, formatDateTime, formatDuration, isActive, maxTestsLabel, pluralize, retrySteps, runDuration, scenarioDetail, stepModelsLabel, scenarioTitle, shortId, shortSha, stepLabel, stripStepPrefix, totalCost } from "@/lib/helpers";
+import { costByStep, countByStatus, deployedCommitLabel, depthLabel, failedStep, formatCost, formatDateTime, formatDuration, gatePrompt, gatesLabel, isActive, maxTestsLabel, pausedGate, pluralize, retrySteps, runDuration, scenarioDetail, stepModelsLabel, scenarioTitle, shortId, shortSha, stepLabel, stripStepPrefix, totalCost } from "@/lib/helpers";
+import { loadAppConfig } from "@/lib/app-config";
 import { readRunLog } from "@/lib/run-files";
 import { getActiveRun, getRun, listCases, listClaudeCalls } from "@/lib/runs";
 import type { App, ClaudeCall, Run, TestCase } from "@/types/shared.types";
@@ -26,8 +29,15 @@ export default function RunPage({ params }: PageProps<"/projects/[slug]/runs/[id
 async function loadRun(slug: string, id: string) {
   const found = await getRun(id);
   if (!found || found.app.slug !== slug) return null;
-  const [cases, calls, log, activeRun] = await Promise.all([listCases(id), listClaudeCalls(id), readRunLog(id), found.run.status === "queued" ? getActiveRun() : null]);
-  return { ...found, cases, calls, log, activeRun, now: Date.now() };
+  const editingPlan = pausedGate(found.run) === "writing";
+  const [cases, calls, log, activeRun, roles] = await Promise.all([
+    listCases(id),
+    listClaudeCalls(id),
+    readRunLog(id),
+    found.run.status === "queued" ? getActiveRun() : null,
+    editingPlan ? loadAppConfig(slug).then((config) => Object.keys(config.roles)) : null
+  ]);
+  return { ...found, cases, calls, log, activeRun, roles, now: Date.now() };
 }
 
 async function RunDetail({ params }: { params: Promise<{ slug: string; id: string }> }) {
@@ -36,8 +46,9 @@ async function RunDetail({ params }: { params: Promise<{ slug: string; id: strin
   const loaded = await loadRun(slug, id);
   if (!loaded) notFound();
 
-  const { run, app, cases, calls, log, activeRun, now } = loaded;
+  const { run, app, cases, calls, log, activeRun, roles, now } = loaded;
   const active = isActive(run.status);
+  const cancellable = active || run.status === "paused";
 
   return (
     <>
@@ -51,7 +62,7 @@ async function RunDetail({ params }: { params: Promise<{ slug: string; id: strin
         aside={
           <>
             {active && <AutoRefresh/>}
-            {active && <CancelRunForm runId={run.id} running={run.status !== "queued"}/>}
+            {cancellable && <CancelRunForm runId={run.id} running={run.status !== "queued"}/>}
             <RunStatusBadge status={run.status}/>
           </>
         }
@@ -61,7 +72,7 @@ async function RunDetail({ params }: { params: Promise<{ slug: string; id: strin
         <RunSteps run={run} costs={costByStep(calls)}/>
       </div>
 
-      <RunAlerts run={run} activeRun={activeRun} keptCases={cases.length}/>
+      <RunAlerts run={run} activeRun={activeRun} keptCases={run.plan?.cases.length ?? cases.length}/>
 
       <dl className="grid grid-cols-2 gap-x-6 gap-y-4 text-sm sm:grid-cols-4">
         <Fact label="Env">
@@ -72,6 +83,7 @@ async function RunDetail({ params }: { params: Promise<{ slug: string; id: strin
         <Fact label="Deployed commit">{deployedCommitLabel(run) ? <span className="font-mono">{deployedCommitLabel(run)}</span> : "—"}</Fact>
         <Fact label="Max tests">{maxTestsLabel(run.maxTests)}</Fact>
         <Fact label="Models">{stepModelsLabel(run.models)}</Fact>
+        <Fact label="Pauses before">{gatesLabel(run.pauseBefore)}</Fact>
         <Fact label="Run id">
           <span className="font-mono" title={run.id}>
             {shortId(run.id)}
@@ -87,7 +99,7 @@ async function RunDetail({ params }: { params: Promise<{ slug: string; id: strin
       </dl>
 
       <Section title={`Test cases (${cases.length})`}>
-        <CasesTable run={run} slug={app.slug} cases={cases}/>
+        {roles ? <PlanEditor key={cases.map((testCase) => testCase.id).join()} runId={run.id} cases={cases} roles={roles}/> : <CasesTable run={run} slug={app.slug} cases={cases}/>}
       </Section>
 
       {calls.length > 0 && (
@@ -117,6 +129,7 @@ function RunAlerts({ run, activeRun, keptCases }: { run: Run; activeRun: { run: 
   const stoppedAt = failedStep(run);
   const retryFrom = retrySteps(run);
   const retry = retryFrom.length > 0 && <RetryRunForm runId={run.id} steps={retryFrom}/>;
+  const gate = pausedGate(run);
 
   return (
     <>
@@ -135,6 +148,11 @@ function RunAlerts({ run, activeRun, keptCases }: { run: Run; activeRun: { run: 
           )}
         </Alert>
       )}
+      {gate && (
+        <Alert tone="pause" title={`Paused before ${stepLabel(gate)}`} action={gate === "writing" ? undefined : <ContinueRunForm runId={run.id}/>}>
+          {gatePrompt(gate)}
+        </Alert>
+      )}
       {run.foundCases !== null && run.foundCases > keptCases && keptCases > 0 && (
         <Alert tone="info" title={`Claude found ${pluralize(run.foundCases, "case")} and kept ${keptCases}`}>
           Max tests is {maxTestsLabel(run.maxTests)}, so the plan kept the top {keptCases} by risk and dropped {run.foundCases - keptCases}. Raise Max tests on the next run to keep more.
@@ -151,7 +169,7 @@ function RunAlerts({ run, activeRun, keptCases }: { run: Run; activeRun: { run: 
         </Alert>
       )}
       {run.status === "cancelled" && (
-        <Alert tone="info" title={`Cancelled${stoppedAt ? ` while ${stoppedAt}` : ""}`} action={retry}>
+        <Alert tone="info" title={`Cancelled${stoppedAt ? (run.error?.endsWith("while paused") ? ` before ${stepLabel(stoppedAt)}` : ` while ${stoppedAt}`) : ""}`} action={retry}>
           Stopped from the dashboard. Claude calls that finished before the cancel are still billed.
         </Alert>
       )}
@@ -256,8 +274,9 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-const alertClasses: Record<"info" | "warning" | "danger", string> = {
+const alertClasses: Record<"info" | "pause" | "warning" | "danger", string> = {
   info: "border-sky-500/30 bg-sky-500/10 text-sky-900 dark:text-sky-200",
+  pause: "border-violet-500/30 bg-violet-500/10 text-violet-900 dark:text-violet-200",
   warning: "border-amber-500/30 bg-amber-500/10 text-amber-900 dark:text-amber-200",
   danger: "border-red-500/30 bg-red-500/10 text-red-800 dark:text-red-200"
 }

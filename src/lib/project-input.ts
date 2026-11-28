@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { bypassSecretEnvName, resolveRoleEnv, savedSecretMask } from "@/lib/helpers";
+import { bypassSecretEnvName, gateSteps, parseGates, resolveRoleEnv, savedSecretMask } from "@/lib/helpers";
 import type { ProjectInput } from "@/types/dashboard.types";
 import type { AppConfig } from "@/types/shared.types";
 
@@ -24,13 +24,14 @@ export const projectInputSchema = z.object({
   compareBranch: z.string().trim().min(1, "Add a default branch."),
   protectedPreview: z.literal("on").optional(),
   bypassSecret: z.string().optional(),
+  pauseBefore: z.array(z.enum(gateSteps)),
   roles: z.array(roleInputSchema).min(1, "Add at least one role.")
 });
 
 export function parseProjectForm(formData: FormData): ProjectInput | string {
   const fields = Object.fromEntries(formData);
   const roles = z.string().transform((raw) => JSON.parse(raw)).safeParse(fields.roles);
-  const parsed = projectInputSchema.safeParse({ ...fields, roles: roles.success ? roles.data : [] });
+  const parsed = projectInputSchema.safeParse({ ...fields, pauseBefore: parseGates(formData.getAll("pauseBefore")), roles: roles.success ? roles.data : [] });
   if (!parsed.success) return parsed.error.issues[0].message;
 
   const roleNames = parsed.data.roles.map((role) => role.name);
@@ -47,6 +48,7 @@ export function buildAppConfig(slug: string, input: ProjectInput, existing: AppC
     repoPath: input.repoPath,
     compareBranch: input.compareBranch,
     ...(input.protectedPreview && { bypassSecretEnv: existing?.bypassSecretEnv ?? bypassSecretEnvName(slug) }),
+    ...(input.pauseBefore.length > 0 && { pauseBefore: input.pauseBefore }),
     roles: Object.fromEntries(
       input.roles.map((role) => {
         if (role.skip) return [role.name, { skip: true as const }];

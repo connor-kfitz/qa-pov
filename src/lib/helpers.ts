@@ -1,12 +1,13 @@
 import { caseStatusEnum } from "@/db/schema";
 import type { ZodType } from "zod";
 import { testPlanSchema } from "@/lib/plan-schema";
-import type { CommitOption, DiffLine, NavBranch, NavLocation, NavRun, ProjectRun, RefSuggestion, RunCostSample, RunDraft, RunEstimate, RunGroup, StepCosts, StepState } from "@/types/dashboard.types";
+import type { CaseDraft, CommitOption, DiffLine, EditedCase, NavBranch, NavLocation, NavRun, ProjectRun, RefSuggestion, RunCostSample, RunDraft, RunEstimate, RunGroup, StepCosts, StepState } from "@/types/dashboard.types";
 import type { PlanParseResult, PlaywrightReport, ReportSuite, ReportedTest } from "@/types/runner.types";
-import type { AppConfig, CaseCounts, ClaudeCall, ClaudeStep, Depth, ModelChoice, RoleConfig, Run, RunScope, RunStatus, StepModels, TestCase } from "@/types/shared.types";
+import type { AppConfig, CaseCounts, ClaudeCall, ClaudeStep, Depth, GateStep, ModelChoice, RoleConfig, Run, RunScope, RunStatus, StepModels, TestCase } from "@/types/shared.types";
 
 export const runSteps = ["preparing", "planning", "writing", "running", "repairing", "saving"] as const satisfies RunStatus[];
 export const claudeSteps = ["planning", "writing", "repairing"] as const satisfies ClaudeStep[];
+export const gateSteps = ["planning", "writing", "running", "repairing", "saving"] as const satisfies GateStep[];
 export const modelChoices = ["opus", "sonnet", "haiku"] as const satisfies ModelChoice[];
 export const defaultStepModels: StepModels = { planning: "opus", writing: "sonnet", repairing: "opus" }
 export const defaultMaxTests = 25;
@@ -68,6 +69,45 @@ export function modelLabel(model: ModelChoice | undefined) {
 
 export function stepModelsLabel(models: StepModels) {
   return claudeSteps.map((step) => `${stepLabel(step)} ${modelLabel(models[step])}`).join(" · ");
+}
+
+export function parseGates(values: unknown[]): GateStep[] {
+  return gateSteps.filter((step) => values.includes(step));
+}
+
+export function gatesLabel(gates: GateStep[]) {
+  return gates.length > 0 ? gates.map((step) => stepLabel(step)).join(", ") : "None";
+}
+
+export function pausedGate(run: Run) {
+  return run.status === "paused" ? (gateSteps.find((step) => step === run.retryFrom) ?? null) : null;
+}
+
+export function caseDrafts(cases: TestCase[]): CaseDraft[] {
+  return cases.map((testCase) => ({ key: testCase.id, id: testCase.id, title: testCase.title, role: testCase.role, kind: testCase.kind, steps: testCase.steps.join("\n"), expected: testCase.expected }));
+}
+
+export function draftToCase(draft: CaseDraft): EditedCase {
+  return { ...(draft.id && { id: draft.id }), title: draft.title.trim(), role: draft.role, kind: draft.kind, steps: splitSteps(draft.steps), expected: draft.expected.trim() }
+}
+
+const gatePrompts: Record<GateStep, string> = {
+  planning: "Prepare finished. Check the env and the diff, then continue to have Claude plan test cases.",
+  writing: "Review the planned cases below. Edit, delete or add cases, then save and continue to write the tests.",
+  running: "The tests are written. Look over the specs, then continue to run them.",
+  repairing: "The tests ran. Check the failures, then continue to have Claude triage and repair them.",
+  saving: "Repair finished. Continue to record the deployed commit and finish the run."
+}
+
+export function gatePrompt(gate: GateStep) {
+  return gatePrompts[gate];
+}
+
+export function splitSteps(text: string) {
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^\s*(?:\d+[.)]|[-*])\s+/, "").trim())
+    .filter(Boolean);
 }
 
 export function primaryModel(modelUsage: unknown) {
@@ -168,6 +208,9 @@ export function stepStates(run: Run): StepState[] {
 
   const resumeAt = runSteps.findIndex((step) => step === run.retryFrom);
   if (run.status === "queued" && resumeAt !== -1) return runSteps.map((_, i) => (i < resumeAt ? "done" : "pending"));
+
+  const pausedAt = runSteps.findIndex((step) => step === pausedGate(run));
+  if (pausedAt !== -1) return runSteps.map((_, i) => (i < pausedAt ? "done" : i === pausedAt ? "paused" : "pending"));
 
   const current = runSteps.findIndex((step) => step === run.status);
   if (current !== -1) return runSteps.map((_, i) => (i < current ? "done" : i === current ? "current" : "pending"));

@@ -35,6 +35,7 @@ async function NewRunLoader({ searchParams }: { searchParams: PageProps<"/runs/n
       baseUrl: config.baseUrl,
       compareBranch: config.compareBranch,
       roles: Object.keys(config.roles),
+      pauseBefore: config.pauseBefore ?? [],
       branches: await listBranches(config.repoPath),
       commits: await listRecentCommits(config.repoPath, config.compareBranch)
     }))

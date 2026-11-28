@@ -50,6 +50,13 @@
       "when": 1795842502931,
       "tag": "0006_even_boom_boom",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1795884443251,
+      "tag": "0007_mature_lightspeed",
+      "breakpoints": true
     }
   ]
 }

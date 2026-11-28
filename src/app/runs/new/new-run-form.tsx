@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState, useState } from "react";
-import { Choice, Field, FormError, Select, inputClass } from "@/components/form";
+import { Choice, Field, FormError, GateChoices, Select, inputClass } from "@/components/form";
 import { buttonClass } from "@/components/page-header";
 import { RefCombobox } from "@/components/ref-combobox";
 import { startRun } from "@/app/actions";
@@ -97,6 +97,8 @@ export function NewRunForm({ apps, initialApp, costSamples }: { apps: AppOption[
           ))}
         </div>
       </fieldset>
+
+      <GateChoices key={appSlug} defaultValue={app?.pauseBefore ?? []} hint="Pause before these steps to check the work, then press Continue. Before Write you can edit the plan."/>
 
       <EstimateNote estimate={estimate}/>
 

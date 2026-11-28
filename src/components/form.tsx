@@ -1,5 +1,7 @@
 import type { ComponentProps, ReactNode } from "react";
+import { gateSteps, stepLabel } from "@/lib/helpers";
 import type { ChoiceProps } from "@/types/dashboard.types";
+import type { GateStep } from "@/types/shared.types";
 
 export const inputClass =
   "w-full rounded-md border bg-background px-3 py-2 text-sm outline-none placeholder:text-subtle focus:border-muted focus:ring-2 focus:ring-hover";
@@ -38,6 +40,25 @@ export function Choice({ name, value, title, detail, checked, defaultChecked, on
         <span className="text-xs text-muted">{detail}</span>
       </span>
     </label>
+  );
+}
+
+export function GateChoices({ defaultValue, hint }: { defaultValue: GateStep[]; hint: string }) {
+  return (
+    <fieldset className="flex flex-col gap-2">
+      <legend className="mb-2 text-sm font-medium">
+        Review gates
+        <span className="ml-2 font-normal text-muted">{hint}</span>
+      </legend>
+      <div className="flex flex-wrap gap-2">
+        {gateSteps.map((step) => (
+          <label key={step} className="flex cursor-pointer items-center gap-2 rounded-md border px-3 py-1.5 text-sm hover:bg-hover has-checked:border-muted has-checked:bg-panel">
+            <input type="checkbox" name="pauseBefore" value={step} defaultChecked={defaultValue.includes(step)} className="accent-foreground"/>
+            Before {stepLabel(step)}
+          </label>
+        ))}
+      </div>
+    </fieldset>
   );
 }
 

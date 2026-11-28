@@ -2,7 +2,7 @@ import { asc, count, desc, eq, inArray, sql, sum } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "@/db";
 import { emptyCounts, runSteps } from "@/lib/helpers";
-import type { RunCostSample } from "@/types/dashboard.types";
+import type { EditedCase, RunCostSample } from "@/types/dashboard.types";
 import type { CaseCounts, ClaudeStep } from "@/types/shared.types";
 
 const idSchema = z.uuid();
@@ -79,6 +79,26 @@ export async function listCostSamples(): Promise<RunCostSample[]> {
     if (runCosts.length === 0 || tests === 0) return [];
     const stepCosts = Object.fromEntries(runCosts.map((row) => [row.step, row.total])) as Partial<Record<ClaudeStep, number>>;
     return [{ app: run.app, scenario: run.scenario, depth: run.depth, tests, models: run.models, costs: stepCosts }];
+  });
+}
+
+export async function updatePlannedCases(runId: string, cases: EditedCase[]) {
+  return db.transaction(async (tx) => {
+    const [run] = await tx.select({ status: schema.runs.status, retryFrom: schema.runs.retryFrom }).from(schema.runs).where(eq(schema.runs.id, runId)).for("update");
+    if (run?.status !== "paused" || run.retryFrom !== "writing") return "This run isn't paused before Write anymore.";
+
+    const existing = (await tx.select({ id: schema.testCases.id }).from(schema.testCases).where(eq(schema.testCases.runId, runId))).map((row) => row.id);
+    const kept = cases.flatMap((testCase) => (testCase.id ? [testCase.id] : []));
+    if (kept.some((id) => !existing.includes(id))) return "The plan changed since this page loaded. Reload and try again.";
+
+    const removed = existing.filter((id) => !kept.includes(id));
+    if (removed.length > 0) await tx.delete(schema.testCases).where(inArray(schema.testCases.id, removed));
+    for (const { id, ...fields } of cases) {
+      if (id) await tx.update(schema.testCases).set(fields).where(eq(schema.testCases.id, id));
+    }
+    const added = cases.filter((testCase) => !testCase.id).map(({ title, role, kind, steps, expected }) => ({ runId, title, role, kind, steps, expected, status: "planned" as const }));
+    if (added.length > 0) await tx.insert(schema.testCases).values(added);
+    return null;
   });
 }
 
