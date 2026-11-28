@@ -1,6 +1,6 @@
 import type { z } from "zod";
 import type { plannedCaseSchema, playwrightReportSchema, repairReportSchema, repairVerdictSchema, reportSpecSchema, testPlanSchema, writeReportSchema } from "@/lib/plan-schema";
-import type { AppConfig, Run, RunStatus, Scenario } from "@/types/shared.types";
+import type { AppConfig, EnvironmentConfig, Run, RunStatus, Scenario } from "@/types/shared.types";
 
 export interface ClaudeOptions {
   cwd?: string;
@@ -74,11 +74,19 @@ export interface RunContext {
 export interface StepInput {
   run: Run;
   app: AppConfig;
+  env: EnvironmentConfig;
+  baseUrl: string;
   runDir: string;
   secrets: Record<string, string>;
 }
 
-export type PlanParseResult = { ok: true; plan: TestPlan; droppedEdgeCases: number } | { ok: false; error: string };
+export interface PromptTarget {
+  baseUrl: string;
+  branch: string;
+  readOnly: boolean;
+}
+
+export type PlanParseResult = { ok: true; plan: TestPlan; droppedEdgeCases: number; droppedMutating: number } | { ok: false; error: string };
 
 export interface SpecTarget {
   caseId: string;

@@ -33,8 +33,8 @@ export async function listRecentCommits(repoPath: string, branch: string, limit 
     });
 }
 
-export async function fetchOrigin(repoPath: string) {
-  await git(repoPath, ["fetch", "--quiet", "--prune", "origin"], 120_000);
+export async function fetchOrigin(repoPath: string, timeout = 120_000) {
+  await git(repoPath, ["fetch", "--quiet", "--prune", "origin"], timeout);
 }
 
 async function commitOf(repoPath: string, ref: string) {
@@ -88,6 +88,37 @@ export async function isAncestor(repoPath: string, ancestor: string, descendant:
     () => true,
     () => false
   );
+}
+
+export async function localRef(repoPath: string, ref: string) {
+  for (const candidate of [`origin/${ref}`, ref]) {
+    const sha = await commitOf(repoPath, candidate);
+    if (sha) return sha;
+  }
+  return null;
+}
+
+export async function commitDistances(repoPath: string, headSha: string, branches: string[]) {
+  const distances = await Promise.all(
+    branches.map(async (branch) => {
+      const tip = await localRef(repoPath, branch);
+      if (!tip) return null;
+      const base = (await git(repoPath, ["merge-base", headSha, tip]).catch(() => "")).trim();
+      if (!base) return null;
+      const commits = Number((await git(repoPath, ["rev-list", "--count", `${base}..${headSha}`])).trim());
+      return { branch, commits }
+    })
+  );
+  return distances.flatMap((distance) => (distance ? [distance] : []));
+}
+
+export async function reachableCommits(repoPath: string, ref: string) {
+  const output = await git(repoPath, ["rev-list", ref]).catch(() => "");
+  return new Set(output.split(/\r?\n/).filter(Boolean));
+}
+
+export async function resolveCommit(repoPath: string, ref: string) {
+  return commitOf(repoPath, ref);
 }
 
 export async function diffFiles(before: string, after: string) {

@@ -1,8 +1,8 @@
-import { boolean, doublePrecision, integer, jsonb, pgEnum, pgTable, text, timestamp, unique, uuid } from "drizzle-orm/pg-core";
+import { boolean, doublePrecision, integer, jsonb, pgEnum, pgTable, text, timestamp, unique, uuid, type AnyPgColumn } from "drizzle-orm/pg-core";
 import type { TestPlan } from "@/types/runner.types";
 import type { GateStep, StepModels } from "@/types/shared.types";
 
-export const scenarioEnum = pgEnum("scenario", ["codebase", "feature"]);
+export const scenarioEnum = pgEnum("scenario", ["codebase", "feature", "smoke"]);
 export const depthEnum = pgEnum("depth", ["base", "base_edge"]);
 export const runStatusEnum = pgEnum("run_status", ["queued", "preparing", "planning", "writing", "running", "repairing", "saving", "paused", "done", "failed", "blocked", "cancelled"]);
 export const caseKindEnum = pgEnum("case_kind", ["base", "edge"]);
@@ -40,8 +40,10 @@ export const runs = pgTable("runs", {
   foundCases: integer("found_cases"),
   models: jsonb("models").$type<StepModels>().notNull().default({}),
   pauseBefore: jsonb("pause_before").$type<GateStep[]>().notNull().default([]),
-  compareRef: text("compare_ref"),
+  environment: text("compare_ref"),
   featureRef: text("feature_ref"),
+  targetUrl: text("target_url"),
+  headCommit: text("head_commit"),
   status: runStatusEnum("status").notNull().default("queued"),
   retryFrom: runStatusEnum("retry_from"),
   queuedAt: timestamp("queued_at", { withTimezone: true }).notNull().defaultNow(),
@@ -68,6 +70,26 @@ export const testCases = pgTable("test_cases", {
   verdict: verdictEnum("verdict"),
   notes: text("notes"),
   durationMs: integer("duration_ms"),
+  mutates: boolean("mutates").notNull().default(true),
+  suiteTestId: uuid("suite_test_id").references((): AnyPgColumn => suiteTests.id, { onDelete: "set null" }),
+  createdAt: createdAt()
+});
+
+export const suiteTests = pgTable("suite_tests", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  appId: uuid("app_id").notNull().references(() => apps.id, { onDelete: "cascade" }),
+  title: text("title").notNull(),
+  role: text("role").notNull(),
+  kind: caseKindEnum("kind").notNull(),
+  steps: jsonb("steps").$type<string[]>().notNull(),
+  expected: text("expected").notNull(),
+  spec: text("spec").notNull(),
+  mutates: boolean("mutates").notNull(),
+  sourceCommit: text("source_commit").notNull(),
+  sourceRunId: uuid("source_run_id").references(() => runs.id, { onDelete: "set null" }),
+  sourceCaseId: uuid("source_case_id").references((): AnyPgColumn => testCases.id, { onDelete: "set null" }),
+  supersedesId: uuid("supersedes_id").references((): AnyPgColumn => suiteTests.id, { onDelete: "set null" }),
+  retiredAtCommit: text("retired_at_commit"),
   createdAt: createdAt()
 });
 

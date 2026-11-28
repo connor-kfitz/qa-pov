@@ -38,11 +38,22 @@ async function ProjectDetail({ params }: { params: Promise<{ slug: string }> }) 
         crumbs={[{ href: "/", label: "Projects" }]}
         title={project.name}
         description={
-          <span className="flex flex-wrap gap-x-2">
-            <a href={project.baseUrl} target="_blank" rel="noreferrer" className="font-mono underline decoration-line underline-offset-2 hover:decoration-muted">
-              {project.baseUrl.replace(/^https?:\/\//, "")}
-            </a>
-            {project.roles.length > 0 && <span>· roles: {project.roles.join(", ")}</span>}
+          <span className="flex flex-col gap-1">
+            {project.environments.map((env) => (
+              <span key={env.branch} className="flex flex-wrap gap-x-2">
+                <span className="font-mono text-foreground">{env.branch}</span>
+                {env.baseUrl ? (
+                  <a href={env.baseUrl} target="_blank" rel="noreferrer" className="font-mono underline decoration-line underline-offset-2 hover:decoration-muted">
+                    {env.baseUrl.replace(/^https?:\/\//, "")}
+                  </a>
+                ) : (
+                  <span className="text-subtle">no URL yet</span>
+                )}
+                {env.parent && <span>· from {env.parent}</span>}
+                {env.readOnly && <span>· read-only</span>}
+              </span>
+            ))}
+            {project.roles.length > 0 && <span>Roles: {project.roles.join(", ")}</span>}
           </span>
         }
         aside={
@@ -50,6 +61,9 @@ async function ProjectDetail({ params }: { params: Promise<{ slug: string }> }) 
             {runs.some(({ run }) => isActive(run.status)) && <AutoRefresh/>}
             {project.configured && (
               <>
+                <Link href={`/projects/${project.slug}/suite`} className={secondaryButtonClass}>
+                  Suite
+                </Link>
                 <Link href={`/projects/${project.slug}/edit`} className={secondaryButtonClass}>
                   Edit
                 </Link>

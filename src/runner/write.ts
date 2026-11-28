@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { asc, eq } from "drizzle-orm";
 import { db, schema } from "@/db";
-import { parseAnswer, pluralize, slugify } from "@/lib/helpers";
+import { parseAnswer, pluralize, specFileName } from "@/lib/helpers";
 import { writeReportSchema } from "@/lib/plan-schema";
 import { toRunRelativePath } from "@/lib/run-files";
 import { askClaude } from "@/runner/claude";
@@ -15,22 +15,23 @@ import type { RunContext, SpecTarget, StepInput, WriteReport } from "@/types/run
 
 const writeTimeoutMs = 30 * 60_000;
 
-export async function write({ run, app, runDir, secrets }: StepInput, context: RunContext | null) {
+export async function write(input: StepInput, context: RunContext | null) {
+  const { run, app, baseUrl, env: environment, runDir } = input;
   const testsDir = path.join(runDir, "tests");
   const writeDir = path.join(runDir, "write");
   await rm(testsDir, { recursive: true, force: true });
   await mkdir(testsDir, { recursive: true });
   await mkdir(writeDir, { recursive: true });
-  const env = runnerEnv(app, runDir, secrets);
+  const env = runnerEnv(input);
 
-  if ((await runPlaywright(["test", "--project", "setup", "--reporter=line"], signInEnv(app, runDir, secrets))) !== 0) throw new Error("Signing in failed; see the log above");
+  if ((await runPlaywright(["test", "--project", "setup", "--reporter=line"], signInEnv(input))) !== 0) throw new Error("Signing in failed; see the log above");
 
   const cases = await db.select().from(schema.testCases).where(eq(schema.testCases.runId, run.id)).orderBy(asc(schema.testCases.createdAt), asc(schema.testCases.title));
   if (cases.length === 0) throw new Error("No planned test cases to write");
 
   const targets: SpecTarget[] = cases.map((testCase, i) => ({
     caseId: testCase.id,
-    file: `${String(i + 1).padStart(2, "0")}-${slugify(testCase.title).slice(0, 50)}.${testCase.role}.spec.ts`,
+    file: specFileName(i, testCase.title, testCase.role),
     title: testCase.title,
     role: testCase.role,
     kind: testCase.kind,
@@ -42,8 +43,8 @@ export async function write({ run, app, runDir, secrets }: StepInput, context: R
 
   for (const role of [...new Set(targets.map((target) => target.role))]) {
     const group = targets.filter((target) => target.role === role);
-    const mcpConfig = await writeBrowserConfig(writeDir, app, role);
-    const prompt = buildWritePrompt(run, app, role, group, codeDir ? context : null, { fixtureImport: fixtureImport(testsDir), verifyCommand: verifyCommand(role) });
+    const mcpConfig = await writeBrowserConfig(writeDir, input, role);
+    const prompt = buildWritePrompt(run, app, { baseUrl, readOnly: environment.readOnly }, role, group, codeDir ? context : null, { fixtureImport: fixtureImport(testsDir), verifyCommand: verifyCommand(role) });
     await writeFile(path.join(writeDir, `prompt-${role}.md`), prompt);
 
     console.log(`Writing ${group.length} ${role} tests`);

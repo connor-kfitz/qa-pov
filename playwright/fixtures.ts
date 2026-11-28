@@ -1,8 +1,8 @@
 import { test as base } from "@playwright/test";
-import { bypassSecret, loadAppConfigSync } from "../src/lib/app-config";
+import { bypassSecret, loadRunTargetSync } from "../src/lib/app-config";
 import { routeBypass } from "./sign-in";
 
-const secret = bypassSecret(loadAppConfigSync(process.env.QA_APP!));
+const secret = bypassSecret(loadRunTargetSync().env);
 
 export const test = base.extend({
   context: async ({ context, baseURL }, provide) => {

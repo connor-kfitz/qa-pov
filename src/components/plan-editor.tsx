@@ -8,7 +8,7 @@ import { caseDrafts, draftToCase, pluralize } from "@/lib/helpers";
 import type { CaseDraft, FormState } from "@/types/dashboard.types";
 import type { TestCase } from "@/types/shared.types";
 
-export function PlanEditor({ runId, cases, roles }: { runId: string; cases: TestCase[]; roles: string[] }) {
+export function PlanEditor({ runId, cases, roles, readOnly }: { runId: string; cases: TestCase[]; roles: string[]; readOnly: boolean }) {
   const [state, formAction, pending] = useActionState<FormState, FormData>(saveCasePlan, {});
   const saved = caseDrafts(cases);
   const [drafts, setDrafts] = useState<CaseDraft[]>(saved);
@@ -19,7 +19,7 @@ export function PlanEditor({ runId, cases, roles }: { runId: string; cases: Test
   const update = (key: string, patch: Partial<CaseDraft>) => setDrafts(drafts.map((draft) => (draft.key === key ? { ...draft, ...patch } : draft)));
   const remove = (key: string) => setDrafts(drafts.filter((draft) => draft.key !== key));
   const add = () => {
-    setDrafts([...drafts, { key: `new-${nextKey}`, title: "", role: roles[0] ?? "", kind: "base", steps: "", expected: "" }]);
+    setDrafts([...drafts, { key: `new-${nextKey}`, title: "", role: roles[0] ?? "", kind: "base", mutates: !readOnly, steps: "", expected: "" }]);
     setNextKey(nextKey + 1);
   }
 
@@ -64,7 +64,11 @@ export function PlanEditor({ runId, cases, roles }: { runId: string; cases: Test
               <textarea id={`expected-${draft.key}`} value={draft.expected} onChange={(event) => update(draft.key, { expected: event.target.value })} rows={3} className={inputClass}/>
             </Field>
           </div>
-          <div className="flex justify-end">
+          <div className="flex items-center justify-between gap-3 pl-8">
+            <label className="flex cursor-pointer items-center gap-2 text-xs text-muted">
+              <input type="checkbox" checked={draft.mutates} onChange={(event) => update(draft.key, { mutates: event.target.checked })} className="accent-foreground"/>
+              Changes data{readOnly && draft.mutates && <span className="text-red-700 dark:text-red-300"> (not allowed on this read-only environment)</span>}
+            </label>
             <button type="button" onClick={() => remove(draft.key)} className={`${secondaryButtonClass} py-1.5`}>
               Delete case
             </button>

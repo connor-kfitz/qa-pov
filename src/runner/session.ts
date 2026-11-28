@@ -3,25 +3,25 @@ import path from "node:path";
 import { writeFile } from "node:fs/promises";
 import { authStatePath } from "@/lib/app-config";
 import { toPosix } from "@/lib/helpers";
-import type { AppConfig } from "@/types/shared.types";
+import type { StepInput } from "@/types/runner.types";
 
 const mcpVersion = "0.0.86";
 
 export const sessionTools = ["Read", "Write", "Edit", "Glob", "Grep", "Bash"];
 export const sessionAllowedTools = ["mcp__playwright", "Bash(npx playwright test:*)"];
 
-export function runnerEnv(app: AppConfig, runDir: string, secrets: Record<string, string>) {
-  const bypass = app.bypassSecretEnv ? secrets[app.bypassSecretEnv] : undefined;
-  return { QA_APP: app.slug, QA_RUN_DIR: runDir, QA_ROOT: process.cwd(), ...(bypass && { [app.bypassSecretEnv!]: bypass }) }
+export function runnerEnv({ app, env, baseUrl, runDir, secrets }: Pick<StepInput, "app" | "env" | "baseUrl" | "runDir" | "secrets">) {
+  const bypass = env.bypassSecretEnv ? secrets[env.bypassSecretEnv] : undefined;
+  return { QA_APP: app.slug, QA_ENV: env.branch, QA_BASE_URL: baseUrl, QA_RUN_DIR: runDir, QA_ROOT: process.cwd(), ...(bypass && { [env.bypassSecretEnv!]: bypass }) }
 }
 
-export function signInEnv(app: AppConfig, runDir: string, secrets: Record<string, string>) {
-  return { ...runnerEnv(app, runDir, secrets), ...secrets }
+export function signInEnv(input: Pick<StepInput, "app" | "env" | "baseUrl" | "runDir" | "secrets">) {
+  return { ...runnerEnv(input), ...input.secrets }
 }
 
-export async function writeBrowserConfig(dir: string, app: AppConfig, role: string) {
+export async function writeBrowserConfig(dir: string, { app, env }: Pick<StepInput, "app" | "env">, role: string) {
   const file = path.join(dir, `mcp-${role}.json`);
-  const args = ["-y", `@playwright/mcp@${mcpVersion}`, "--headless", "--isolated", "--storage-state", authStatePath(app.slug, role), "--output-dir", path.join(dir, `browser-${role}`)];
+  const args = ["-y", `@playwright/mcp@${mcpVersion}`, "--headless", "--isolated", "--storage-state", authStatePath(app.slug, env.branch, role), "--output-dir", path.join(dir, `browser-${role}`)];
   const server = process.platform === "win32" ? { command: "cmd", args: ["/c", "npx", ...args] } : { command: "npx", args };
   await writeFile(file, JSON.stringify({ mcpServers: { playwright: server } }, null, 2));
   return file;

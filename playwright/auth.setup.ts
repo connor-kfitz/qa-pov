@@ -2,15 +2,15 @@ import path from "node:path";
 
 import { mkdirSync } from "node:fs";
 import type { Page } from "@playwright/test";
-import { authStatePath, loadAppConfigSync } from "../src/lib/app-config";
+import { authStatePath, loadRunTargetSync } from "../src/lib/app-config";
+import { loginNames } from "../src/lib/helpers";
 import { test as setup } from "./fixtures";
 import { signIn } from "./sign-in";
 
-const slug = process.env.QA_APP!;
-const app = loadAppConfigSync(slug);
+const { app, env } = loadRunTargetSync();
 
 function saveState(page: Page, role: string) {
-  const file = authStatePath(slug, role);
+  const file = authStatePath(app.slug, env.branch, role);
   mkdirSync(path.dirname(file), { recursive: true });
   return page.context().storageState({ path: file });
 }
@@ -25,9 +25,10 @@ for (const [role, cfg] of Object.entries(app.roles)) {
   }
 
   setup(`sign in as ${role}`, async ({ page }) => {
-    const email = process.env[cfg.emailEnv];
-    const password = process.env[cfg.passwordEnv];
-    if (!email || !password) throw new Error(`No saved login for ${role}. Add it on the project's edit page.`);
+    const names = loginNames(app.slug, env, role);
+    const email = process.env[names.emailEnv];
+    const password = process.env[names.passwordEnv];
+    if (!email || !password) throw new Error(`No saved login for ${role} on ${env.branch}. Add it on the project's edit page.`);
 
     await signIn(page, cfg, email, password);
     await saveState(page, role);

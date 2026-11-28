@@ -6,13 +6,13 @@ import { BranchIcon } from "@/components/icons";
 import { commitRange, formatShortDate, refSuggestions } from "@/lib/helpers";
 import type { CommitOption, RefSuggestion } from "@/types/dashboard.types";
 
-export function RefCombobox({ id, name, branches, commits, compareBranch }: { id: string; name: string; branches: string[]; commits: CommitOption[]; compareBranch: string }) {
+export function RefCombobox({ id, name, branches, commits, commitBranch, exclude, onSettle }: { id: string; name: string; branches: string[]; commits: CommitOption[]; commitBranch: string; exclude: string[]; onSettle?: (value: string) => void }) {
   const listId = useId();
   const [value, setValue] = useState("");
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
 
-  const suggestions = refSuggestions(value, branches, commits, compareBranch);
+  const suggestions = refSuggestions(value, branches, commits, exclude);
   const picked = commits.find((commit) => value === commitRange(commit.sha));
   const showList = open && suggestions.length > 0;
 
@@ -20,6 +20,7 @@ export function RefCombobox({ id, name, branches, commits, compareBranch }: { id
     setValue(suggestion.value);
     setOpen(false);
     setActive(-1);
+    onSettle?.(suggestion.value);
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -58,7 +59,10 @@ export function RefCombobox({ id, name, branches, commits, compareBranch }: { id
           setActive(-1);
         }}
         onFocus={() => setOpen(true)}
-        onBlur={() => setOpen(false)}
+        onBlur={() => {
+          setOpen(false);
+          onSettle?.(value);
+        }}
         onKeyDown={onKeyDown}
       />
       {picked && <p className="mt-1.5 truncate text-xs text-muted">Commit: {picked.subject}</p>}
@@ -68,7 +72,7 @@ export function RefCombobox({ id, name, branches, commits, compareBranch }: { id
             const startsGroup = i === 0 || suggestions[i - 1].kind !== suggestion.kind;
             return (
               <li key={`${suggestion.kind}:${suggestion.value}`} role="presentation">
-                {startsGroup && <p className="px-3 pt-2 pb-1 text-xs font-medium text-subtle">{suggestion.kind === "branch" ? "Branches" : `Recent commits on ${compareBranch}`}</p>}
+                {startsGroup && <p className="px-3 pt-2 pb-1 text-xs font-medium text-subtle">{suggestion.kind === "branch" ? "Branches" : `Recent commits on ${commitBranch}`}</p>}
                 <div
                   id={`${listId}-${i}`}
                   role="option"

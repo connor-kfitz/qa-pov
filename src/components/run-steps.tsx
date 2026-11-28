@@ -1,4 +1,4 @@
-import { formatCost, runSteps, stepLabel, stepStates } from "@/lib/helpers";
+import { formatCost, stepLabel, stepStates, stepsFor } from "@/lib/helpers";
 import type { StepCosts, StepState } from "@/types/dashboard.types";
 import type { Run } from "@/types/shared.types";
 
@@ -14,14 +14,15 @@ const stateClasses: Record<StepState, { dot: string; text: string }> = {
 
 export function RunSteps({ run, costs = {} }: { run: Run; costs?: StepCosts }) {
   const states = stepStates(run);
+  const steps = stepsFor(run.scenario);
 
   return (
-    <ol className="grid grid-cols-3 gap-x-2 gap-y-4 sm:grid-cols-6">
-      {runSteps.map((step, i) => (
+    <ol className={`grid gap-x-2 gap-y-4 ${steps.length === 6 ? "grid-cols-3 sm:grid-cols-6" : "grid-cols-4"}`}>
+      {steps.map((step, i) => (
         <li key={step} className="flex flex-col gap-2">
           <div className="flex items-center gap-2">
             <span className={`size-2.5 shrink-0 rounded-full ring-2 ring-inset ${stateClasses[states[i]].dot}`}/>
-            {i < runSteps.length - 1 && <span className={`h-px flex-1 ${states[i] === "done" ? "bg-emerald-500/50" : "bg-line"}`}/>}
+            {i < steps.length - 1 && <span className={`h-px flex-1 ${states[i] === "done" ? "bg-emerald-500/50" : "bg-line"}`}/>}
           </div>
           <div className="flex flex-col">
             <span className={`text-sm ${stateClasses[states[i]].text}`}>{stepLabel(step)}</span>

@@ -3,9 +3,10 @@ import type { ZodType } from "zod";
 import { testPlanSchema } from "@/lib/plan-schema";
 import type { CaseDraft, CommitOption, DiffLine, EditedCase, NavBranch, NavLocation, NavRun, ProjectRun, RefSuggestion, RunCostSample, RunDraft, RunEstimate, RunGroup, StepCosts, StepState } from "@/types/dashboard.types";
 import type { PlanParseResult, PlaywrightReport, ReportSuite, ReportedTest } from "@/types/runner.types";
-import type { AppConfig, CaseCounts, ClaudeCall, ClaudeStep, Depth, GateStep, ModelChoice, RoleConfig, Run, RunScope, RunStatus, StepModels, TestCase } from "@/types/shared.types";
+import type { AppConfig, CaseCounts, ClaudeCall, ClaudeStep, Depth, EnvironmentConfig, GateStep, LoginNames, ModelChoice, Run, RunScope, RunStatus, Scenario, StepModels, SuiteSelection, SuiteState, SuiteTest, TestCase, TreeEnvironment } from "@/types/shared.types";
 
 export const runSteps = ["preparing", "planning", "writing", "running", "repairing", "saving"] as const satisfies RunStatus[];
+export const smokeSteps = ["preparing", "running", "repairing", "saving"] as const satisfies RunStatus[];
 export const claudeSteps = ["planning", "writing", "repairing"] as const satisfies ClaudeStep[];
 export const gateSteps = ["planning", "writing", "running", "repairing", "saving"] as const satisfies GateStep[];
 export const modelChoices = ["opus", "sonnet", "haiku"] as const satisfies ModelChoice[];
@@ -32,6 +33,7 @@ const activeStatuses: RunStatus[] = ["queued", ...runSteps];
 export const sidebarWidths = { min: 200, max: 480, initial: 256 }
 export const sidebarWidthKey = "qa-pov:sidebar-width";
 export const savedSecretMask = "••••••••";
+export const newEnvironmentValue = "__new__";
 
 const relativeFormat = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
 const dateTimeFormat = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" });
@@ -84,11 +86,11 @@ export function pausedGate(run: Run) {
 }
 
 export function caseDrafts(cases: TestCase[]): CaseDraft[] {
-  return cases.map((testCase) => ({ key: testCase.id, id: testCase.id, title: testCase.title, role: testCase.role, kind: testCase.kind, steps: testCase.steps.join("\n"), expected: testCase.expected }));
+  return cases.map((testCase) => ({ key: testCase.id, id: testCase.id, title: testCase.title, role: testCase.role, kind: testCase.kind, mutates: testCase.mutates, steps: testCase.steps.join("\n"), expected: testCase.expected }));
 }
 
 export function draftToCase(draft: CaseDraft): EditedCase {
-  return { ...(draft.id && { id: draft.id }), title: draft.title.trim(), role: draft.role, kind: draft.kind, steps: splitSteps(draft.steps), expected: draft.expected.trim() }
+  return { ...(draft.id && { id: draft.id }), title: draft.title.trim(), role: draft.role, kind: draft.kind, mutates: draft.mutates, steps: splitSteps(draft.steps), expected: draft.expected.trim() }
 }
 
 const gatePrompts: Record<GateStep, string> = {
@@ -197,32 +199,42 @@ export function isStopped(status: RunStatus) {
   return stoppedStatuses.includes(status);
 }
 
+export function stepsFor(scenario: Scenario): readonly RunStatus[] {
+  return scenario === "smoke" ? smokeSteps : runSteps;
+}
+
 export function retrySteps(run: Run): RunStatus[] {
   if (!isStopped(run.status)) return [];
-  const stopped = runSteps.findIndex((step) => step === failedStep(run));
-  return stopped === -1 ? [...runSteps] : runSteps.slice(0, stopped + 1);
+  const steps = stepsFor(run.scenario);
+  const stopped = steps.findIndex((step) => step === failedStep(run));
+  return stopped === -1 ? [...steps] : steps.slice(0, stopped + 1);
+}
+
+export function canRepairSmoke(run: Run, cases: TestCase[]) {
+  return run.scenario === "smoke" && run.status === "done" && cases.some((testCase) => testCase.status === "failed");
 }
 
 export function stepStates(run: Run): StepState[] {
-  if (run.status === "done") return runSteps.map(() => "done");
+  const steps = stepsFor(run.scenario);
+  if (run.status === "done") return steps.map(() => "done");
 
-  const resumeAt = runSteps.findIndex((step) => step === run.retryFrom);
-  if (run.status === "queued" && resumeAt !== -1) return runSteps.map((_, i) => (i < resumeAt ? "done" : "pending"));
+  const resumeAt = steps.findIndex((step) => step === run.retryFrom);
+  if (run.status === "queued" && resumeAt !== -1) return steps.map((_, i) => (i < resumeAt ? "done" : "pending"));
 
-  const pausedAt = runSteps.findIndex((step) => step === pausedGate(run));
-  if (pausedAt !== -1) return runSteps.map((_, i) => (i < pausedAt ? "done" : i === pausedAt ? "paused" : "pending"));
+  const pausedAt = steps.findIndex((step) => step === pausedGate(run));
+  if (pausedAt !== -1) return steps.map((_, i) => (i < pausedAt ? "done" : i === pausedAt ? "paused" : "pending"));
 
-  const current = runSteps.findIndex((step) => step === run.status);
-  if (current !== -1) return runSteps.map((_, i) => (i < current ? "done" : i === current ? "current" : "pending"));
+  const current = steps.findIndex((step) => step === run.status);
+  if (current !== -1) return steps.map((_, i) => (i < current ? "done" : i === current ? "current" : "pending"));
 
-  const stopped = runSteps.findIndex((step) => step === failedStep(run));
-  if (stopped === -1) return runSteps.map(() => "pending");
+  const stopped = steps.findIndex((step) => step === failedStep(run));
+  if (stopped === -1) return steps.map(() => "pending");
   const stoppedState = run.status === "blocked" || run.status === "cancelled" ? run.status : "failed";
-  return runSteps.map((_, i) => (i < stopped ? "done" : i === stopped ? stoppedState : "pending"));
+  return steps.map((_, i) => (i < stopped ? "done" : i === stopped ? stoppedState : "pending"));
 }
 
 export function runGroupKey(run: RunScope) {
-  return run.scenario === "codebase" ? `branch:${run.compareRef}` : `feature:${run.featureRef}`;
+  return run.scenario === "feature" ? `feature:${run.featureRef}` : `${run.scenario}:${run.environment}`;
 }
 
 export function groupRuns(runs: ProjectRun[]) {
@@ -237,13 +249,20 @@ export function groupRuns(runs: ProjectRun[]) {
   return [...groups.values()];
 }
 
-export function buildNavBranches(runs: (NavRun & RunScope)[]) {
+export function buildNavBranches(runs: (NavRun & RunScope)[], environments: TreeEnvironment[], mainBranch: string) {
   const branches = new Map<string, NavBranch>();
+  const branchNode = (name: string) => {
+    const existing = branches.get(name);
+    if (existing) return existing;
+    const created: NavBranch = { name, runs: [], features: [], children: [], runCount: 0 }
+    branches.set(name, created);
+    return created;
+  }
+
+  for (const env of environments) branchNode(env.branch);
   for (const run of runs) {
-    const name = run.compareRef ?? "default branch";
-    const branch = branches.get(name) ?? { name, runs: [], features: [], runCount: 0 };
+    const branch = branchNode(run.environment ?? "default branch");
     const navRun = { id: run.id, status: run.status, createdAt: run.createdAt };
-    branch.runCount += 1;
     if (run.scenario === "feature") {
       const featureName = run.featureRef ?? "Feature";
       const feature = branch.features.find((existing) => existing.name === featureName);
@@ -252,9 +271,25 @@ export function buildNavBranches(runs: (NavRun & RunScope)[]) {
     } else {
       branch.runs.push(navRun);
     }
-    branches.set(name, branch);
   }
-  return [...branches.values()];
+
+  const roots: NavBranch[] = [];
+  for (const branch of branches.values()) {
+    const env = environments.find((candidate) => candidate.branch === branch.name);
+    const parent = env ? parentBranch(env, mainBranch) : null;
+    const parentNode = parent ? branches.get(parent) : undefined;
+    if (parentNode) parentNode.children.push(branch);
+    else roots.push(branch);
+  }
+
+  const count = (branch: NavBranch): number => (branch.runCount = branch.runs.length + branch.features.reduce((sum, feature) => sum + feature.runs.length, 0) + branch.children.reduce((sum, child) => sum + count(child), 0));
+  roots.forEach(count);
+  return roots;
+}
+
+export function navBranchHolds(branch: NavBranch, runId: string | null): boolean {
+  if (!runId) return false;
+  return [...branch.runs, ...branch.features.flatMap((feature) => feature.runs)].some((run) => run.id === runId) || branch.children.some((child) => navBranchHolds(child, runId));
 }
 
 export function clampSidebarWidth(width: number) {
@@ -274,9 +309,9 @@ export function commitRange(sha: string) {
   return `${sha}~1..${sha}`;
 }
 
-export function refSuggestions(query: string, branches: string[], commits: CommitOption[], exclude: string, limit = 8): RefSuggestion[] {
+export function refSuggestions(query: string, branches: string[], commits: CommitOption[], exclude: string[], limit = 8): RefSuggestion[] {
   const needle = query.trim().toLowerCase();
-  const matchingBranches = branches.filter((branch) => branch !== exclude && branch.toLowerCase().includes(needle)).slice(0, limit);
+  const matchingBranches = branches.filter((branch) => !exclude.includes(branch) && branch.toLowerCase().includes(needle)).slice(0, limit);
   const matchingCommits = commits.filter((commit) => !needle || commitRange(commit.sha).toLowerCase().includes(needle) || commit.subject.toLowerCase().includes(needle)).slice(0, limit);
   return [
     ...matchingBranches.map((name) => ({ kind: "branch" as const, value: name, name })),
@@ -308,15 +343,22 @@ export function deployedCommitLabel(run: Run) {
 }
 
 export function entireBranchLabel(run: RunScope) {
-  return run.compareRef ? `Entire branch · ${run.compareRef}` : "Entire branch";
+  return run.environment ? `Entire branch · ${run.environment}` : "Entire branch";
+}
+
+export function smokeLabel(run: RunScope) {
+  return run.environment ? `Smoke · ${run.environment}` : "Smoke";
 }
 
 export function scenarioTitle(run: RunScope) {
-  return run.scenario === "feature" ? (run.featureRef ?? "Feature") : entireBranchLabel(run);
+  if (run.scenario === "feature") return run.featureRef ?? "Feature";
+  return run.scenario === "smoke" ? smokeLabel(run) : entireBranchLabel(run);
 }
 
 export function scenarioDetail(run: Run) {
-  return run.scenario === "feature" ? `Feature vs ${run.compareRef ?? "develop"}` : entireBranchLabel(run);
+  if (run.scenario === "feature") return run.environment ? `Feature on ${run.environment}` : "Feature";
+  if (run.scenario === "smoke") return run.environment ? `Replays the ${run.environment} suite` : "Replays the suite";
+  return entireBranchLabel(run);
 }
 
 export function depthLabel(depth: Run["depth"]) {
@@ -371,26 +413,141 @@ function envName(...parts: string[]) {
   return parts.join("_").toUpperCase().replace(/[^A-Z0-9]+/g, "_");
 }
 
-export function roleEnvNames(slug: string, role: string) {
-  const prefix = envName(slug, role);
+export function defaultLoginNames(slug: string, branch: string, role: string): LoginNames {
+  const prefix = envName(slug, branch, role);
   return { emailEnv: `${prefix}_EMAIL`, passwordEnv: `${prefix}_PASSWORD` }
 }
 
-export function resolveRoleEnv(slug: string, roleName: string, previous: RoleConfig | undefined) {
-  return previous && !("skip" in previous) ? { emailEnv: previous.emailEnv, passwordEnv: previous.passwordEnv } : roleEnvNames(slug, roleName);
+export function loginNames(slug: string, env: Pick<EnvironmentConfig, "branch" | "logins">, role: string): LoginNames {
+  return env.logins[role] ?? defaultLoginNames(slug, env.branch, role);
 }
 
-export function loginEnvNames(config: AppConfig) {
-  return Object.values(config.roles).flatMap((role) => ("skip" in role ? [] : [role.emailEnv, role.passwordEnv]));
+export function loginRoles(config: Pick<AppConfig, "roles">) {
+  return Object.entries(config.roles).flatMap(([name, role]) => ("skip" in role ? [] : [name]));
+}
+
+export function environmentSecretNames(config: AppConfig, env: EnvironmentConfig) {
+  const logins = loginRoles(config).flatMap((role) => {
+    const names = loginNames(config.slug, env, role);
+    return [names.emailEnv, names.passwordEnv];
+  });
+  return env.bypassSecretEnv ? [...logins, env.bypassSecretEnv] : logins;
 }
 
 export function secretEnvNames(config: AppConfig) {
-  const logins = loginEnvNames(config);
-  return config.bypassSecretEnv ? [...logins, config.bypassSecretEnv] : logins;
+  return [...new Set(config.environments.flatMap((env) => environmentSecretNames(config, env)))];
 }
 
-export function bypassSecretEnvName(slug: string) {
-  return envName(slug, "bypass_secret");
+export function bypassSecretEnvName(slug: string, branch: string) {
+  return envName(slug, branch, "bypass_secret");
+}
+
+export function environmentDir(branch: string) {
+  return branch.replace(/[^A-Za-z0-9._-]+/g, "-");
+}
+
+export function mainEnvironment(config: AppConfig) {
+  return config.environments.find((env) => env.branch === config.mainBranch) ?? config.environments[0];
+}
+
+export function findEnvironment(config: AppConfig, branch: string | null) {
+  return config.environments.find((env) => env.branch === branch) ?? null;
+}
+
+export function primaryUrl(config: AppConfig) {
+  return mainEnvironment(config).baseUrl ?? config.environments.find((env) => env.baseUrl)?.baseUrl ?? "";
+}
+
+export function defaultFeatureParent(config: AppConfig) {
+  return config.environments.at(-1)?.branch ?? config.mainBranch;
+}
+
+export function featureHeadRef(featureRef: string) {
+  return featureRef.includes("..") ? (featureRef.split(/\.{2,3}/).at(-1) ?? featureRef) : featureRef;
+}
+
+export function parentBranch(env: TreeEnvironment, mainBranch: string) {
+  return env.branch === mainBranch ? null : (env.parent ?? mainBranch);
+}
+
+export function environmentTreeProblem(environments: TreeEnvironment[], mainBranch: string) {
+  const branches = new Set(environments.map((env) => env.branch));
+  for (const env of environments) {
+    if (env.branch === mainBranch && env.parent) return "The main environment can't have a parent.";
+    const parent = parentBranch(env, mainBranch);
+    if (parent === env.branch) return `${env.branch} can't be its own parent.`;
+    if (parent && !branches.has(parent)) return `The parent of ${env.branch} (${parent}) isn't an environment.`;
+  }
+  const depths = environmentDepths(environments, mainBranch);
+  const looped = environments.find((env) => !depths.has(env.branch));
+  return looped ? `${looped.branch} and its parents loop back on each other, so it never reaches ${mainBranch}.` : null;
+}
+
+export function environmentDepths(environments: TreeEnvironment[], mainBranch: string) {
+  const depths = new Map<string, number>();
+  for (const env of environments) {
+    let current: TreeEnvironment | undefined = env;
+    let depth = 0;
+    while (current && current.branch !== mainBranch && depth <= environments.length) {
+      const parent = parentBranch(current, mainBranch);
+      current = environments.find((candidate) => candidate.branch === parent);
+      depth += 1;
+    }
+    if (current?.branch === mainBranch) depths.set(env.branch, depth);
+  }
+  return depths;
+}
+
+export function environmentDescendants(environments: TreeEnvironment[], mainBranch: string, branch: string) {
+  const found = new Set<string>();
+  let frontier = [branch];
+  while (frontier.length > 0) {
+    const children = environments.filter((env) => frontier.includes(parentBranch(env, mainBranch) ?? "") && !found.has(env.branch)).map((env) => env.branch);
+    for (const child of children) found.add(child);
+    frontier = children;
+  }
+  return found;
+}
+
+export function pickParent(distances: { branch: string; commits: number }[], depths: Map<string, number>) {
+  const depth = (branch: string) => depths.get(branch) ?? -1;
+  const sorted = [...distances].sort((a, b) => a.commits - b.commits || depth(b.branch) - depth(a.branch));
+  return sorted[0]?.branch ?? null;
+}
+
+export function selectSuite(tests: SuiteTest[], reachable: Set<string>, readOnly: boolean): SuiteSelection {
+  const states = new Map<string, SuiteState>();
+  const merged = tests.filter((test) => reachable.has(test.sourceCommit));
+  const replaced = new Set(merged.flatMap((test) => (test.supersedesId ? [test.supersedesId] : [])));
+  const selected: SuiteTest[] = [];
+
+  for (const test of tests) {
+    if (!reachable.has(test.sourceCommit)) states.set(test.id, "waiting");
+    else if (replaced.has(test.id)) states.set(test.id, "replaced");
+    else if (test.retiredAtCommit && reachable.has(test.retiredAtCommit)) states.set(test.id, "retired");
+    else if (readOnly && test.mutates) states.set(test.id, "read_only");
+    else {
+      states.set(test.id, "runs");
+      selected.push(test);
+    }
+  }
+  return { selected, states }
+}
+
+const suiteStateLabels: Record<SuiteState, string> = {
+  runs: "Runs",
+  waiting: "Not merged",
+  replaced: "Replaced",
+  retired: "Retired",
+  read_only: "Skipped (read-only)"
+}
+
+export function suiteStateLabel(state: SuiteState) {
+  return suiteStateLabels[state];
+}
+
+export function specFileName(index: number, title: string, role: string) {
+  return `${String(index + 1).padStart(2, "0")}-${slugify(title).slice(0, 50)}.${role}.spec.ts`;
 }
 
 export function navLinkClass(active: boolean) {
@@ -409,7 +566,7 @@ export function truncate(text: string, maxChars: number) {
   return text.length <= maxChars ? { text, truncated: false } : { text: text.slice(0, maxChars), truncated: true }
 }
 
-export function parsePlan(answer: string, roles: string[], depth: Depth): PlanParseResult {
+export function parsePlan(answer: string, roles: string[], depth: Depth, readOnly: boolean): PlanParseResult {
   let json: unknown;
   try {
     json = extractJson(answer);
@@ -423,9 +580,10 @@ export function parsePlan(answer: string, roles: string[], depth: Depth): PlanPa
   const unknownRoles = [...new Set(parsed.data.cases.map((testCase) => testCase.role).filter((role) => !roles.includes(role)))];
   if (unknownRoles.length > 0) return { ok: false, error: `Unknown role(s) ${unknownRoles.join(", ")}; use one of ${roles.join(", ")}` }
 
-  const cases = depth === "base" ? parsed.data.cases.filter((testCase) => testCase.kind === "base") : parsed.data.cases;
-  if (cases.length === 0) return { ok: false, error: "The plan has no usable cases" }
-  return { ok: true, plan: { cases }, droppedEdgeCases: parsed.data.cases.length - cases.length }
+  const byDepth = depth === "base" ? parsed.data.cases.filter((testCase) => testCase.kind === "base") : parsed.data.cases;
+  const cases = readOnly ? byDepth.filter((testCase) => !testCase.mutates) : byDepth;
+  if (cases.length === 0) return { ok: false, error: readOnly ? "The plan has no read-only cases; this environment can't run tests that change data" : "The plan has no usable cases" }
+  return { ok: true, plan: { cases }, droppedEdgeCases: parsed.data.cases.length - byDepth.length, droppedMutating: byDepth.length - cases.length }
 }
 
 export function stripAnsi(text: string) {

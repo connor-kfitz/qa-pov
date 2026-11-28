@@ -5,7 +5,8 @@ import { PageHeader, Skeleton } from "@/components/page-header";
 import { ProjectForm } from "@/components/project-form";
 import { findApp } from "@/db/apps";
 import { loadAppConfig } from "@/lib/app-config";
-import { secretEnvNames } from "@/lib/helpers";
+import { listBranches } from "@/lib/git";
+import { loginNames, loginRoles, secretEnvNames } from "@/lib/helpers";
 import { getSecrets, secretStatus } from "@/lib/secrets";
 
 export default function EditProjectPage({ params }: PageProps<"/projects/[slug]/edit">) {
@@ -23,8 +24,8 @@ async function EditProject({ params }: { params: Promise<{ slug: string }> }) {
   if (!config) notFound();
 
   const app = await findApp(slug);
-  const emailNames = Object.values(config.roles).flatMap((role) => ("skip" in role ? [] : [role.emailEnv]));
-  const [savedSecrets, emails] = await Promise.all([secretStatus(app?.id ?? null, secretEnvNames(config)), app ? getSecrets(app.id, emailNames).catch(() => ({})) : {}]);
+  const emailNames = config.environments.flatMap((env) => loginRoles(config).map((role) => loginNames(slug, env, role).emailEnv));
+  const [savedSecrets, emails, branches] = await Promise.all([secretStatus(app?.id ?? null, secretEnvNames(config)), app ? getSecrets(app.id, emailNames).catch(() => ({})) : {}, listBranches(config.repoPath)]);
 
   return (
     <>
@@ -36,7 +37,7 @@ async function EditProject({ params }: { params: Promise<{ slug: string }> }) {
         ]}
         description="Changes apply to future runs; past runs keep the settings they ran with. Saved passwords stay hidden; type over one to replace it."
       />
-      <ProjectForm project={{ config, savedSecrets, emails }}/>
+      <ProjectForm project={{ config, savedSecrets, emails }} branches={branches}/>
     </>
   );
 }

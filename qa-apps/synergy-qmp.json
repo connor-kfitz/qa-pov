@@ -1,21 +1,48 @@
 {
   "slug": "synergy-qmp",
   "name": "Synergy QMP",
-  "baseUrl": "https://synergy-qmp-git-develop-fitz-systems.vercel.app",
   "repoUrl": "https://github.com/fitz-systems/synergy-qmp",
   "repoPath": "C:/Users/Connor/Documents/Projects/Professional/synergy-qmp",
-  "compareBranch": "develop",
-  "bypassSecretEnv": "SYNERGY_QMP_BYPASS_SECRET",
+  "mainBranch": "main",
   "roles": {
     "admin": {
-      "loginUrl": "/admin/login",
-      "emailEnv": "SYNERGY_QMP_ADMIN_EMAIL",
-      "passwordEnv": "SYNERGY_QMP_ADMIN_PASSWORD"
+      "loginUrl": "/admin/login"
     },
     "student": {
-      "loginUrl": "/login",
-      "emailEnv": "SYNERGY_QMP_STUDENT_EMAIL",
-      "passwordEnv": "SYNERGY_QMP_STUDENT_PASSWORD"
+      "loginUrl": "/login"
     }
-  }
+  },
+  "environments": [
+    {
+      "branch": "main",
+      "readOnly": true,
+      "logins": {
+        "admin": {
+          "emailEnv": "SYNERGY_QMP_MAIN_ADMIN_EMAIL",
+          "passwordEnv": "SYNERGY_QMP_MAIN_ADMIN_PASSWORD"
+        },
+        "student": {
+          "emailEnv": "SYNERGY_QMP_MAIN_STUDENT_EMAIL",
+          "passwordEnv": "SYNERGY_QMP_MAIN_STUDENT_PASSWORD"
+        }
+      }
+    },
+    {
+      "branch": "develop",
+      "parent": "main",
+      "baseUrl": "https://synergy-qmp-git-develop-fitz-systems.vercel.app",
+      "readOnly": false,
+      "bypassSecretEnv": "SYNERGY_QMP_BYPASS_SECRET",
+      "logins": {
+        "admin": {
+          "emailEnv": "SYNERGY_QMP_ADMIN_EMAIL",
+          "passwordEnv": "SYNERGY_QMP_ADMIN_PASSWORD"
+        },
+        "student": {
+          "emailEnv": "SYNERGY_QMP_STUDENT_EMAIL",
+          "passwordEnv": "SYNERGY_QMP_STUDENT_PASSWORD"
+        }
+      }
+    }
+  ]
 }

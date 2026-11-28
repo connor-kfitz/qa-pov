@@ -12,10 +12,12 @@ import { PlanEditor } from "@/components/plan-editor";
 import { RetryRunForm } from "@/components/retry-run-form";
 import { RunSteps } from "@/components/run-steps";
 import { CaseStatusBadge, RunStatusBadge, VerdictBadge } from "@/components/status-badge";
-import { costByStep, countByStatus, deployedCommitLabel, depthLabel, failedStep, formatCost, formatDateTime, formatDuration, gatePrompt, gatesLabel, isActive, maxTestsLabel, pausedGate, pluralize, retrySteps, runDuration, scenarioDetail, stepModelsLabel, scenarioTitle, shortId, shortSha, stepLabel, stripStepPrefix, totalCost } from "@/lib/helpers";
+import { AddPassedForm, RepairSmokeForm } from "@/components/suite-forms";
+import { canRepairSmoke, costByStep, countByStatus, deployedCommitLabel, depthLabel, failedStep, findEnvironment, formatCost, formatDateTime, formatDuration, gatePrompt, gatesLabel, isActive, maxTestsLabel, pausedGate, pluralize, retrySteps, runDuration, scenarioDetail, stepModelsLabel, scenarioTitle, shortId, shortSha, stepLabel, stripStepPrefix, totalCost } from "@/lib/helpers";
 import { loadAppConfig } from "@/lib/app-config";
 import { readRunLog } from "@/lib/run-files";
 import { getActiveRun, getRun, listCases, listClaudeCalls } from "@/lib/runs";
+import { listSuiteTests } from "@/lib/suite";
 import type { App, ClaudeCall, Run, TestCase } from "@/types/shared.types";
 
 export default function RunPage({ params }: PageProps<"/projects/[slug]/runs/[id]">) {
@@ -30,14 +32,18 @@ async function loadRun(slug: string, id: string) {
   const found = await getRun(id);
   if (!found || found.app.slug !== slug) return null;
   const editingPlan = pausedGate(found.run) === "writing";
-  const [cases, calls, log, activeRun, roles] = await Promise.all([
+  const [cases, calls, log, activeRun, config, suiteTests] = await Promise.all([
     listCases(id),
     listClaudeCalls(id),
     readRunLog(id),
     found.run.status === "queued" ? getActiveRun() : null,
-    editingPlan ? loadAppConfig(slug).then((config) => Object.keys(config.roles)) : null
+    loadAppConfig(slug).catch(() => null),
+    listSuiteTests(found.app.id)
   ]);
-  return { ...found, cases, calls, log, activeRun, roles, now: Date.now() };
+  const env = config ? findEnvironment(config, found.run.environment) : null;
+  const roles = editingPlan && config ? Object.keys(config.roles) : null;
+  const inSuite = new Set(suiteTests.flatMap((test) => (test.sourceCaseId ? [test.sourceCaseId] : [])));
+  return { ...found, cases, calls, log, activeRun, roles, readOnly: env?.readOnly ?? false, envUrl: found.run.targetUrl ?? env?.baseUrl ?? null, inSuite, now: Date.now() };
 }
 
 async function RunDetail({ params }: { params: Promise<{ slug: string; id: string }> }) {
@@ -46,9 +52,10 @@ async function RunDetail({ params }: { params: Promise<{ slug: string; id: strin
   const loaded = await loadRun(slug, id);
   if (!loaded) notFound();
 
-  const { run, app, cases, calls, log, activeRun, roles, now } = loaded;
+  const { run, app, cases, calls, log, activeRun, roles, readOnly, envUrl, inSuite, now } = loaded;
   const active = isActive(run.status);
   const cancellable = active || run.status === "paused";
+  const canAddPassed = run.scenario !== "smoke" && run.status === "done" && cases.some((testCase) => (testCase.status === "passed" || testCase.status === "flaky") && !inSuite.has(testCase.id));
 
   return (
     <>
@@ -72,14 +79,23 @@ async function RunDetail({ params }: { params: Promise<{ slug: string; id: strin
         <RunSteps run={run} costs={costByStep(calls)}/>
       </div>
 
-      <RunAlerts run={run} activeRun={activeRun} keptCases={run.plan?.cases.length ?? cases.length}/>
+      <RunAlerts run={run} activeRun={activeRun} keptCases={run.plan?.cases.length ?? cases.length} cases={cases}/>
 
       <dl className="grid grid-cols-2 gap-x-6 gap-y-4 text-sm sm:grid-cols-4">
-        <Fact label="Env">
-          <a href={app.baseUrl} target="_blank" rel="noreferrer" className="break-all underline decoration-line underline-offset-2 hover:decoration-muted">
-            {app.baseUrl.replace(/^https?:\/\//, "")}
-          </a>
+        <Fact label="Environment">
+          <span className="font-mono">{run.environment ?? "—"}</span>
+          {readOnly && <span className="text-muted"> · read-only</span>}
         </Fact>
+        <Fact label={run.targetUrl ? "Feature URL" : "URL"}>
+          {envUrl ? (
+            <a href={envUrl} target="_blank" rel="noreferrer" className="break-all underline decoration-line underline-offset-2 hover:decoration-muted">
+              {envUrl.replace(/^https?:\/\//, "")}
+            </a>
+          ) : (
+            "—"
+          )}
+        </Fact>
+        <Fact label="Tested commit">{run.headCommit ? <span className="font-mono">{shortSha(run.headCommit)}</span> : "—"}</Fact>
         <Fact label="Deployed commit">{deployedCommitLabel(run) ? <span className="font-mono">{deployedCommitLabel(run)}</span> : "—"}</Fact>
         <Fact label="Max tests">{maxTestsLabel(run.maxTests)}</Fact>
         <Fact label="Models">{stepModelsLabel(run.models)}</Fact>
@@ -98,8 +114,8 @@ async function RunDetail({ params }: { params: Promise<{ slug: string; id: strin
         </Fact>
       </dl>
 
-      <Section title={`Test cases (${cases.length})`}>
-        {roles ? <PlanEditor key={cases.map((testCase) => testCase.id).join()} runId={run.id} cases={cases} roles={roles}/> : <CasesTable run={run} slug={app.slug} cases={cases}/>}
+      <Section title={`Test cases (${cases.length})`} aside={canAddPassed && <AddPassedForm runId={run.id}/>}>
+        {roles ? <PlanEditor key={cases.map((testCase) => testCase.id).join()} runId={run.id} cases={cases} roles={roles} readOnly={readOnly}/> : <CasesTable run={run} slug={app.slug} cases={cases} inSuite={inSuite}/>}
       </Section>
 
       {calls.length > 0 && (
@@ -125,7 +141,7 @@ async function RunDetail({ params }: { params: Promise<{ slug: string; id: strin
   );
 }
 
-function RunAlerts({ run, activeRun, keptCases }: { run: Run; activeRun: { run: Run; app: App } | null; keptCases: number }) {
+function RunAlerts({ run, activeRun, keptCases, cases }: { run: Run; activeRun: { run: Run; app: App } | null; keptCases: number; cases: TestCase[] }) {
   const stoppedAt = failedStep(run);
   const retryFrom = retrySteps(run);
   const retry = retryFrom.length > 0 && <RetryRunForm runId={run.id} steps={retryFrom}/>;
@@ -158,6 +174,11 @@ function RunAlerts({ run, activeRun, keptCases }: { run: Run; activeRun: { run: 
           Max tests is {maxTestsLabel(run.maxTests)}, so the plan kept the top {keptCases} by risk and dropped {run.foundCases - keptCases}. Raise Max tests on the next run to keep more.
         </Alert>
       )}
+      {canRepairSmoke(run, cases) && (
+        <Alert tone="warning" title="Some suite tests failed" action={<RepairSmokeForm runId={run.id}/>}>
+          Open a failed test to see why. If the test is wrong, have Claude repair it, then save the fix as a new version. If the behaviour is gone on purpose, retire the test from its page.
+        </Alert>
+      )}
       {run.envChanged && (
         <Alert tone="warning" title="The env changed during this run">
           The deployed commit went from {run.deployedCommitStart ? shortSha(run.deployedCommitStart) : "?"} to {run.deployedCommitEnd ? shortSha(run.deployedCommitEnd) : "?"}. Failures may come from that deploy, not from this feature.
@@ -182,7 +203,7 @@ function RunAlerts({ run, activeRun, keptCases }: { run: Run; activeRun: { run: 
   );
 }
 
-function CasesTable({ run, slug, cases }: { run: Run; slug: string; cases: TestCase[] }) {
+function CasesTable({ run, slug, cases, inSuite }: { run: Run; slug: string; cases: TestCase[]; inSuite: Set<string> }) {
   if (cases.length === 0) {
     const message = isActive(run.status) ? "Test cases appear once the plan step finishes." : "This run has no test cases.";
     return <p className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted">{message}</p>;
@@ -211,6 +232,7 @@ function CasesTable({ run, slug, cases }: { run: Run; slug: string; cases: TestC
                   {testCase.title}
                 </Link>
                 {testCase.kind === "edge" && <span className="ml-2 text-xs text-muted">edge case</span>}
+                {inSuite.has(testCase.id) && <span className="ml-2 text-xs text-emerald-700 dark:text-emerald-400">in suite</span>}
               </td>
               <td className="px-4 py-3 align-top text-muted">{testCase.role}</td>
               <td className="px-4 py-3 align-top">{testCase.verdict ? <VerdictBadge verdict={testCase.verdict}/> : <span className="text-subtle">—</span>}</td>

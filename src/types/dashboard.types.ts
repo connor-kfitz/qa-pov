@@ -1,21 +1,52 @@
 import type { ReactNode } from "react";
 import type { z } from "zod";
 import type { editedCaseSchema } from "@/lib/plan-schema";
-import type { projectInputSchema } from "@/lib/project-input";
-import type { App, AppConfig, ClaudeStep, Depth, GateStep, Run, RunStatus, Scenario, StepModels, TestCase } from "@/types/shared.types";
+import type { newEnvironmentSchema, projectInputSchema } from "@/lib/project-input";
+import type { App, AppConfig, ClaudeStep, Depth, GateStep, Run, RunStatus, Scenario, StepModels, SuiteState, SuiteTest, TestCase } from "@/types/shared.types";
 
 export interface FormState {
   error?: string;
+}
+
+export interface EnvironmentSummary {
+  branch: string;
+  parent: string | null;
+  baseUrl: string | null;
+  readOnly: boolean;
 }
 
 export interface Project {
   slug: string;
   name: string;
   baseUrl: string;
+  environments: EnvironmentSummary[];
   roles: string[];
   app: App | null;
   runCount: number;
   latestRun: Run | null;
+}
+
+export interface SuiteEnvironmentColumn extends EnvironmentSummary {
+  head: string | null;
+  states: Record<string, SuiteState>;
+  runs: number;
+}
+
+export interface SuiteOverview {
+  tests: SuiteTest[];
+  environments: SuiteEnvironmentColumn[];
+}
+
+export interface SuitePanelData {
+  caseId: string;
+  runId: string;
+  passed: boolean;
+  mutates: boolean;
+  inSuite: SuiteTest | null;
+  replaces: SuiteTest | null;
+  candidates: SuiteTest[];
+  headCommit: string | null;
+  repaired: boolean;
 }
 
 export interface ProjectRun {
@@ -49,6 +80,7 @@ export interface NavBranch {
   name: string;
   runs: NavRun[];
   features: NavFeature[];
+  children: NavBranch[];
   runCount: number;
 }
 
@@ -74,12 +106,55 @@ export interface CommitOption {
 export interface AppOption {
   slug: string;
   name: string;
-  baseUrl: string;
-  compareBranch: string;
+  mainBranch: string;
+  repoPath: string;
+  defaultParent: string;
+  environments: EnvironmentSummary[];
   roles: string[];
+  loginRoles: string[];
   pauseBefore: GateStep[];
   branches: string[];
   commits: CommitOption[];
+}
+
+export interface ParentGuess {
+  branch: string | null;
+  message: string;
+}
+
+export interface EnvironmentDraft {
+  branch: string;
+  parent: string;
+  baseUrl: string;
+  readOnly: boolean;
+  protectedPreview: boolean;
+  bypassSecret: string;
+  copyFrom: string;
+  logins: Record<string, LoginRow>;
+}
+
+export interface EnvironmentDialogProps {
+  title: string;
+  submitLabel: string;
+  repoPath: string;
+  branches: string[];
+  environments: EnvironmentSummary[];
+  mainBranch: string;
+  loginRoles: string[];
+  urlRequired: boolean;
+  initial?: EnvironmentDraft;
+  onSave: (draft: EnvironmentDraft) => void;
+  onClose: () => void;
+}
+
+export interface EnvironmentCandidate {
+  branch: string;
+  depth: number;
+}
+
+export interface RepoBranches {
+  branches: string[];
+  message: string;
 }
 
 export interface RunCostSample {
@@ -116,14 +191,34 @@ export interface RoleRow {
   name: string;
   loginUrl: string;
   skip: boolean;
+}
+
+export interface LoginRow {
   email: string;
   password: string;
 }
 
+export interface EnvironmentRow {
+  key: number;
+  originalBranch?: string;
+  branch: string;
+  parentKey: number | null;
+  parentTouched: boolean;
+  copyFromKey: number | null;
+  baseUrl: string;
+  readOnly: boolean;
+  protectedPreview: boolean;
+  bypassSecret: string;
+  logins: Record<number, LoginRow>;
+}
+
 export type ProjectInput = z.infer<typeof projectInputSchema>;
+export type EnvironmentInput = ProjectInput["environments"][number];
+export type NewEnvironmentInput = z.infer<typeof newEnvironmentSchema>;
 
 export interface TestLoginRequest {
   slug: string | null;
+  originalBranch: string | null;
   originalRole: string | null;
   baseUrl: string;
   loginUrl: string;
@@ -179,6 +274,7 @@ export interface CaseDraft {
   title: string;
   role: string;
   kind: "base" | "edge";
+  mutates: boolean;
   steps: string;
   expected: string;
 }

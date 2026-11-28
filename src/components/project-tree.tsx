@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { BranchIcon, Chevron, StackIcon } from "@/components/icons";
 import { RunStatusDot } from "@/components/status-badge";
-import { formatRelative, navLinkClass, navLocation, shortId } from "@/lib/helpers";
+import { formatRelative, navBranchHolds, navLinkClass, navLocation, shortId } from "@/lib/helpers";
 import { setNodeOpen, useOpenNodes } from "@/lib/nav-state";
 import type { NavBranch, NavLocation, NavProject, NavRun } from "@/types/dashboard.types";
 
@@ -49,14 +49,17 @@ export function ProjectTree({ projects, now }: { projects: NavProject[]; now: nu
 
 function BranchNode({ slug, branch, location, stored, now }: { slug: string; branch: NavBranch; location: NavLocation; stored: Record<string, boolean>; now: number }) {
   const key = `branch:${slug}:${branch.name}`;
-  const holdsCurrent = [...branch.runs, ...branch.features.flatMap((feature) => feature.runs)].some((run) => run.id === location.runId);
+  const holdsCurrent = navBranchHolds(branch, location.runId);
   const open = stored[key] ?? holdsCurrent;
 
   return (
     <li>
-      <FolderRow open={open} title={`Branch ${branch.name}: entire-branch runs and the features run against it`} icon={<StackIcon/>} label={branch.name} count={branch.runCount} current={holdsCurrent} onToggle={() => setNodeOpen(key, !open)}/>
+      <FolderRow open={open} title={`Environment ${branch.name}: its child environments, entire-branch and smoke runs, and the features run on it`} icon={<StackIcon/>} label={branch.name} count={branch.runCount} current={holdsCurrent} onToggle={() => setNodeOpen(key, !open)}/>
       {open && (
         <Children>
+          {branch.children.map((child) => (
+            <BranchNode key={child.name} slug={slug} branch={child} location={location} stored={stored} now={now}/>
+          ))}
           {branch.features.map((feature) => {
             const featureKey = `feature:${slug}:${branch.name}:${feature.name}`;
             const featureHoldsCurrent = feature.runs.some((run) => run.id === location.runId);
@@ -80,7 +83,7 @@ function BranchNode({ slug, branch, location, stored, now }: { slug: string; bra
               </li>
             );
           })}
-          <RunRows slug={slug} runs={branch.runs} location={location} now={now} title="Entire-branch run"/>
+          <RunRows slug={slug} runs={branch.runs} location={location} now={now} title="Entire-branch or smoke run"/>
         </Children>
       )}
     </li>

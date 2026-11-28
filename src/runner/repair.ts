@@ -19,7 +19,8 @@ const repairTimeoutMs = 30 * 60_000;
 const maxErrorChars = 4000;
 const evidenceNames = ["screenshot", "error-context"];
 
-export async function repair({ run, app, runDir, secrets }: StepInput) {
+export async function repair(input: StepInput) {
+  const { run, app, baseUrl, runDir } = input;
   const failed = await db
     .select()
     .from(schema.testCases)
@@ -36,7 +37,7 @@ export async function repair({ run, app, runDir, secrets }: StepInput) {
   const originalsDir = path.join(repairDir, "originals");
   await rm(repairDir, { recursive: true, force: true });
   await mkdir(originalsDir, { recursive: true });
-  const env = runnerEnv(app, runDir, secrets);
+  const env = runnerEnv(input);
 
   const results = await readReport(path.join(runDir, "report.json"));
   const targets: RepairTarget[] = failed.map((testCase) => {
@@ -60,7 +61,7 @@ export async function repair({ run, app, runDir, secrets }: StepInput) {
   const verdicts: RepairReport["cases"] = [];
   for (const role of [...new Set(targets.map((target) => target.role))]) {
     const group = targets.filter((target) => target.role === role);
-    const prompt = buildRepairPrompt(run, app, role, group, { fixtureImport: fixtureImport(testsDir), verifyCommand: verifyCommand(role, path.join(repairDir, "claude-results")) });
+    const prompt = buildRepairPrompt(run, app, baseUrl, role, group, { fixtureImport: fixtureImport(testsDir), verifyCommand: verifyCommand(role, path.join(repairDir, "claude-results")) });
     await writeFile(path.join(repairDir, `prompt-${role}.md`), prompt);
 
     console.log(`Repairing ${group.length} failed ${role} tests`);
@@ -70,7 +71,7 @@ export async function repair({ run, app, runDir, secrets }: StepInput) {
       allowedTools: sessionAllowedTools,
       permissionMode: "acceptEdits",
       addDirs: [runDir],
-      mcpConfig: await writeBrowserConfig(repairDir, app, role),
+      mcpConfig: await writeBrowserConfig(repairDir, input, role),
       env,
       timeoutMs: repairTimeoutMs,
       model: run.models.repairing

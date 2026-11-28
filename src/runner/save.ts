@@ -4,9 +4,9 @@ import { fetchOrigin, resolveRef } from "@/lib/git";
 import { shortSha } from "@/lib/helpers";
 import type { StepInput } from "@/types/runner.types";
 
-export async function save({ run, app }: StepInput) {
+export async function save({ run, app, env }: StepInput) {
   await fetchOrigin(app.repoPath);
-  const end = await resolveRef(app.repoPath, run.compareRef ?? app.compareBranch);
+  const end = await resolveRef(app.repoPath, env.branch);
   const [current] = await db.select({ start: schema.runs.deployedCommitStart }).from(schema.runs).where(eq(schema.runs.id, run.id));
   const envChanged = current.start !== null && current.start !== end.sha;
 

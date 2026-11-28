@@ -14,12 +14,13 @@ import type { ReportedTest, StepInput } from "@/types/runner.types";
 const artifactTypes = ["video", "screenshot", "trace"] as const;
 const maxErrorChars = 2000;
 
-export async function runTests({ run, app, runDir, secrets }: StepInput) {
+export async function runTests(input: StepInput) {
+  const { run, runDir } = input;
   const reportFile = path.join(runDir, "report.json");
   await rm(reportFile, { force: true });
   await rm(path.join(runDir, "test-results"), { recursive: true, force: true });
 
-  const exitCode = await runPlaywright(["test"], signInEnv(app, runDir, secrets));
+  const exitCode = await runPlaywright(["test"], signInEnv(input));
   const raw = await readFile(reportFile, "utf8").catch(() => null);
   if (!raw) throw new Error(`Playwright didn't write a report (exit code ${exitCode})`);
 

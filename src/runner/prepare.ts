@@ -14,11 +14,11 @@ export class EnvProblemError extends Error {}
 
 const maxDiffChars = 60_000;
 
-export async function prepare({ run, app, runDir, secrets }: StepInput): Promise<RunContext> {
-  await checkEnv(app, secrets);
+export async function prepare({ run, app, env, baseUrl, runDir, secrets }: StepInput): Promise<RunContext> {
+  await checkEnv({ env, baseUrl, secrets });
 
   await fetchOrigin(app.repoPath);
-  const deployed = await resolveRef(app.repoPath, run.compareRef ?? app.compareBranch);
+  const deployed = await resolveRef(app.repoPath, env.branch);
   console.log(`${deployed.label} is at ${shortSha(deployed.sha)}`);
 
   let head = deployed;
@@ -31,7 +31,7 @@ export async function prepare({ run, app, runDir, secrets }: StepInput): Promise
     base = from ? await resolveRef(app.repoPath, from) : deployed;
     diff = await diffSummary(app.repoPath, base.sha, head.sha);
     console.log(`${head.label} (${shortSha(head.sha)}) changes ${diff.changedFiles.length} files vs ${base.label}`);
-    if (!(await isAncestor(app.repoPath, head.sha, deployed.sha))) console.log(`Warning: ${head.label} isn't merged into ${deployed.label}, so the live env may not have it yet`);
+    if (!run.targetUrl && !(await isAncestor(app.repoPath, head.sha, deployed.sha))) console.log(`Warning: ${head.label} isn't merged into ${deployed.label}, so ${baseUrl} may not have it yet`);
   }
 
   const codeDir = path.join(snapshotDir(run.id), "code");
@@ -54,7 +54,7 @@ export async function prepare({ run, app, runDir, secrets }: StepInput): Promise
   await mkdir(runDir, { recursive: true });
   if (diff.patch) await writeFile(path.join(runDir, "diff.patch"), diff.patch);
   await writeFile(path.join(runDir, "context.json"), `${JSON.stringify({ ...context, diff: undefined }, null, 2)}\n`);
-  await db.update(schema.runs).set({ deployedCommitStart: deployed.sha }).where(eq(schema.runs.id, run.id));
+  await db.update(schema.runs).set({ deployedCommitStart: deployed.sha, headCommit: head.sha }).where(eq(schema.runs.id, run.id));
   return context;
 }
 
@@ -71,17 +71,18 @@ async function writeSnapshot(app: AppConfig, sha: string, codeDir: string, patch
   if (patch) await writeFile(path.join(codeDir, ".qa-pov-diff.patch"), patch);
 }
 
-async function checkEnv(app: AppConfig, secrets: Record<string, string>) {
-  const secret = app.bypassSecretEnv ? secrets[app.bypassSecretEnv] : null;
-  if (app.bypassSecretEnv && !secret) throw new EnvProblemError("Add the Vercel bypass secret on the project's edit page");
+export async function checkEnv({ env, baseUrl, secrets }: Pick<StepInput, "env" | "baseUrl" | "secrets">) {
+  if (!baseUrl) throw new EnvProblemError(`${env.branch} has no URL yet. Add it on the project's edit page.`);
+  const secret = env.bypassSecretEnv ? secrets[env.bypassSecretEnv] : null;
+  if (env.bypassSecretEnv && !secret) throw new EnvProblemError(`Add the Vercel bypass secret for ${env.branch} on the project's edit page`);
   const headers: Record<string, string> = secret ? { "x-vercel-protection-bypass": secret } : {};
 
-  const response = await fetch(app.baseUrl, { headers, redirect: "manual", signal: AbortSignal.timeout(30_000) }).catch((err: unknown) => {
-    throw new EnvProblemError(`${app.baseUrl} didn't respond: ${err instanceof Error ? err.message : String(err)}`);
+  const response = await fetch(baseUrl, { headers, redirect: "manual", signal: AbortSignal.timeout(30_000) }).catch((err: unknown) => {
+    throw new EnvProblemError(`${baseUrl} didn't respond: ${err instanceof Error ? err.message : String(err)}`);
   });
 
   const location = response.headers.get("location") ?? "";
-  if (/vercel\.com\/(sso-api|login)/.test(location)) throw new EnvProblemError(`Vercel Deployment Protection blocked ${app.baseUrl}; check ${app.bypassSecretEnv ?? "the app's bypassSecretEnv"}`);
-  if (response.status >= 500) throw new EnvProblemError(`${app.baseUrl} returned ${response.status}`);
-  console.log(`${app.baseUrl} is up (${response.status})`);
+  if (/vercel\.com\/(sso-api|login)/.test(location)) throw new EnvProblemError(`Vercel Deployment Protection blocked ${baseUrl}; check the bypass secret for ${env.branch}`);
+  if (response.status >= 500) throw new EnvProblemError(`${baseUrl} returned ${response.status}`);
+  console.log(`${baseUrl} is up (${response.status})`);
 }

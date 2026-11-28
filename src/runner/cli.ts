@@ -8,7 +8,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { upsertApp } from "@/db/apps";
 import { loadAppConfig } from "@/lib/app-config";
-import { claudeSteps, defaultStepModels, gateSteps, gatesLabel, modelChoices, parseGates, runSteps, secretEnvNames, stepLabel } from "@/lib/helpers";
+import { claudeSteps, defaultFeatureParent, defaultStepModels, findEnvironment, gateSteps, gatesLabel, modelChoices, parseGates, runSteps, secretEnvNames, stepLabel } from "@/lib/helpers";
 import { snapshotDir } from "@/lib/run-files";
 import { acquireRunLock, launchNextQueuedRun, releaseRunLock, requeueRun } from "@/lib/run-queue";
 import { getSecrets } from "@/lib/secrets";
@@ -18,6 +18,7 @@ import { EnvProblemError, prepare, restoreSnapshot } from "@/runner/prepare";
 import { repair } from "@/runner/repair";
 import { runTests } from "@/runner/run";
 import { save } from "@/runner/save";
+import { prepareSmoke } from "@/runner/smoke";
 import { write } from "@/runner/write";
 import type { RunContext } from "@/types/runner.types";
 import type { Depth, GateStep, ModelChoice, Run, RunStatus, Scenario, StepModels } from "@/types/shared.types";
@@ -30,7 +31,8 @@ const { values } = parseArgs({
     depth: { type: "string", default: "base" },
     max: { type: "string" },
     feature: { type: "string" },
-    compare: { type: "string" },
+    env: { type: "string" },
+    url: { type: "string" },
     from: { type: "string" },
     "plan-model": { type: "string" },
     "write-model": { type: "string" },
@@ -77,12 +79,14 @@ async function createRun() {
   if (!values.app) throw new Error("--app is required");
   const scenario = values.scenario as Scenario;
   const depth = values.depth as Depth;
-  if (!schema.scenarioEnum.enumValues.includes(scenario)) throw new Error("--scenario must be codebase or feature");
+  if (!schema.scenarioEnum.enumValues.includes(scenario)) throw new Error("--scenario must be codebase, feature or smoke");
   if (!schema.depthEnum.enumValues.includes(depth)) throw new Error("--depth must be base or base_edge");
   if (scenario === "feature" && !values.feature) throw new Error("--feature <branch|PR|range> is required for a feature run");
 
   const models = parseModelFlags();
   const app = await loadAppConfig(values.app);
+  const environment = values.env ?? (scenario === "feature" ? defaultFeatureParent(app) : app.mainBranch);
+  if (!findEnvironment(app, environment)) throw new Error(`--env must be one of ${app.environments.map((env) => env.branch).join(", ")}`);
   const appRow = await upsertApp(app);
 
   const [run] = await db
@@ -92,10 +96,11 @@ async function createRun() {
       scenario,
       depth,
       maxTests: values.max ? Number(values.max) : null,
-      models,
-      pauseBefore: parsePauseFlag(app.pauseBefore ?? []),
-      compareRef: values.compare ?? app.compareBranch,
-      featureRef: values.feature ?? null
+      models: scenario === "smoke" ? {} : models,
+      pauseBefore: scenario === "smoke" ? [] : parsePauseFlag(app.pauseBefore ?? []),
+      environment,
+      featureRef: scenario === "feature" ? values.feature! : null,
+      targetUrl: scenario === "feature" ? (values.url ?? null) : null
     })
     .returning();
   return run.id;
@@ -179,22 +184,33 @@ async function execute(run: Run, from: RunStatus, finish: () => Promise<void>) {
 
   const [appRow] = await db.select().from(schema.apps).where(eq(schema.apps.id, run.appId));
   const app = await loadAppConfig(appRow.slug);
-  const input = { run, app, runDir, secrets: await getSecrets(appRow.id, secretEnvNames(app)) }
-  let context: RunContext | null = from === "preparing" ? null : await loadContext(runDir);
+  const env = findEnvironment(app, run.environment);
+  if (!env) throw new Error(`${app.name} has no ${run.environment ?? "matching"} environment anymore. Add it on the project's edit page.`);
+  const input = { run, app, env, baseUrl: run.targetUrl ?? env.baseUrl ?? "", runDir, secrets: await getSecrets(appRow.id, secretEnvNames(app)) }
+  let context: RunContext | null = from === "preparing" || run.scenario === "smoke" ? null : await loadContext(runDir);
   if (context && (from === "planning" || from === "writing")) await restoreSnapshot(input.app, context, runDir);
 
-  const steps: [RunStatus, () => Promise<void>][] = [
-    ["preparing", async () => {
-      context = await prepare(input);
-    }],
-    ["planning", async () => plan(input, context!)],
-    ["writing", async () => write(input, context)],
-    ["running", async () => runTests(input)],
-    ["repairing", async () => repair(input)],
-    ["saving", async () => save(input)]
-  ];
+  const steps: [RunStatus, () => Promise<void>][] =
+    run.scenario === "smoke"
+      ? [
+          ["preparing", async () => prepareSmoke(input)],
+          ["running", async () => runTests(input)],
+          ["repairing", async () => (from === "repairing" ? repair(input) : console.log("Repair is skipped on smoke runs unless you start it from the run page"))],
+          ["saving", async () => save(input)]
+        ]
+      : [
+          ["preparing", async () => {
+            context = await prepare(input);
+          }],
+          ["planning", async () => plan(input, context!)],
+          ["writing", async () => write(input, context)],
+          ["running", async () => runTests(input)],
+          ["repairing", async () => repair(input)],
+          ["saving", async () => save(input)]
+        ];
 
   const start = steps.findIndex(([status]) => status === from);
+  if (start === -1) throw new Error(`A ${run.scenario} run has no ${stepLabel(from)} step`);
   if (start === 0) await db.update(schema.runs).set({ startedAt: new Date() }).where(eq(schema.runs.id, run.id));
 
   let current: RunStatus = from;

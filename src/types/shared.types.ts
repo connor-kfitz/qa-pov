@@ -1,6 +1,6 @@
 import type { z } from "zod";
-import type { apps, artifacts, claudeCalls, depthEnum, projectSecrets, runs, scenarioEnum, testCases } from "@/db/schema";
-import type { appConfigSchema, roleSchema } from "@/lib/app-config";
+import type { apps, artifacts, claudeCalls, depthEnum, projectSecrets, runs, scenarioEnum, suiteTests, testCases } from "@/db/schema";
+import type { appConfigSchema, environmentSchema, loginNamesSchema, roleSchema } from "@/lib/app-config";
 
 export type App = typeof apps.$inferSelect;
 export type Run = typeof runs.$inferSelect;
@@ -8,11 +8,12 @@ export type TestCase = typeof testCases.$inferSelect;
 export type Artifact = typeof artifacts.$inferSelect;
 export type ClaudeCall = typeof claudeCalls.$inferSelect;
 export type ProjectSecret = typeof projectSecrets.$inferSelect;
+export type SuiteTest = typeof suiteTests.$inferSelect;
 
 export type Scenario = (typeof scenarioEnum.enumValues)[number];
 export type Depth = (typeof depthEnum.enumValues)[number];
 export type RunStatus = Run["status"];
-export type RunScope = Pick<Run, "scenario" | "featureRef" | "compareRef">;
+export type RunScope = Pick<Run, "scenario" | "featureRef" | "environment">;
 export type CaseStatus = TestCase["status"];
 export type Verdict = NonNullable<TestCase["verdict"]>;
 export type CaseCounts = Record<CaseStatus, number>;
@@ -25,6 +26,20 @@ export type StepModels = Partial<Record<ClaudeStep, ModelChoice>>;
 export type AppConfig = z.infer<typeof appConfigSchema>;
 export type RoleConfig = z.infer<typeof roleSchema>;
 export type LoginRoleConfig = Extract<RoleConfig, { loginUrl: string }>;
+export type EnvironmentConfig = z.infer<typeof environmentSchema>;
+export type LoginNames = z.infer<typeof loginNamesSchema>;
+
+export interface TreeEnvironment {
+  branch: string;
+  parent?: string;
+}
+
+export type SuiteState = "runs" | "waiting" | "replaced" | "retired" | "read_only";
+
+export interface SuiteSelection {
+  selected: SuiteTest[];
+  states: Map<string, SuiteState>;
+}
 
 export interface LoginCheckInput {
   baseUrl: string;

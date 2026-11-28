@@ -1,8 +1,10 @@
 import { shortId, shortSha } from "@/lib/helpers";
-import type { RepairTarget, RunContext, SpecTarget } from "@/types/runner.types";
+import type { PromptTarget, RepairTarget, RunContext, SpecTarget } from "@/types/runner.types";
 import type { AppConfig, Run } from "@/types/shared.types";
 
-export function buildPlanPrompt(run: Run, app: AppConfig, context: RunContext, maxTests: number) {
+const readOnlyRule = "This environment is production and read-only. Nothing may create, change or delete data: no saves, submits, uploads, deletes or sign-ups. Only open pages, search, filter and read.";
+
+export function buildPlanPrompt(run: Run, app: AppConfig, target: PromptTarget, context: RunContext, maxTests: number) {
   const roles = Object.entries(app.roles).map(([name, role]) => ("skip" in role ? `- ${name}: not signed in (public pages only)` : `- ${name}: signed in as a ${name} user`));
   const allowedKinds = run.depth === "base" ? '"base" only' : '"base" and "edge"';
 
@@ -35,7 +37,7 @@ export function buildPlanPrompt(run: Run, app: AppConfig, context: RunContext, m
     `## The app`,
     ``,
     `- Name: ${app.name}`,
-    `- Live URL: ${app.baseUrl} (a shared dev environment, deployed from ${run.compareRef ?? app.compareBranch})`,
+    `- Live URL: ${target.baseUrl} (${target.readOnly ? "production" : "a shared environment"}, deployed from ${target.branch})`,
     `- The code for ${context.head.label} at ${shortSha(context.head.sha)} is in the current directory. Read whatever you need with Read, Glob and Grep before planning.`,
     ``,
     `Roles (each test runs as exactly one; the session is already signed in, so never plan a login step):`,
@@ -58,16 +60,18 @@ export function buildPlanPrompt(run: Run, app: AppConfig, context: RunContext, m
     `- Only change data the test itself creates. Never edit or delete existing records, and never change the signed-in test account's password, email or role.`,
     `- No payments, exports to third parties, or anything irreversible outside this app.`,
     `- Skip a flow entirely if it can't be tested within these rules.`,
+    ...(target.readOnly ? [`- ${readOnlyRule} Plan only cases with "mutates": false.`] : []),
     ``,
     `## Output`,
     ``,
     `Plan at most ${maxTests} test cases, ordered by risk (most valuable first). Each case is one focused check.`,
     `Write steps as plain-language user actions on the live site (what to click, type or open), not code.`,
     `"expected" is what a user would see if the app works.`,
+    `"mutates" is true if the test creates, changes or deletes any data (even data it cleans up after), and false if it only opens pages and reads.`,
     ``,
     `Reply with only this JSON, no prose before or after:`,
     "```json",
-    `{"cases": [{"title": "Short name of the check", "role": "${Object.keys(app.roles)[0]}", "kind": "base", "steps": ["Open /some/page", "Click Save"], "expected": "A confirmation message appears and the list shows the new item."}]}`,
+    `{"cases": [{"title": "Short name of the check", "role": "${Object.keys(app.roles)[0]}", "kind": "base", "mutates": true, "steps": ["Open /some/page", "Click Save"], "expected": "A confirmation message appears and the list shows the new item."}]}`,
     "```",
     `"role" must be one of: ${Object.keys(app.roles).join(", ")}. "kind" may be ${allowedKinds}.`
   ].join("\n");
@@ -77,7 +81,7 @@ export function buildPlanRetryPrompt(prompt: string, error: string) {
   return `${prompt}\n\n## Fix your previous answer\n\nYour previous answer was rejected: ${error}\nReply again with only the corrected JSON.`;
 }
 
-export function buildWritePrompt(run: Run, app: AppConfig, role: string, targets: SpecTarget[], context: RunContext | null, paths: { fixtureImport: string; verifyCommand: string }) {
+export function buildWritePrompt(run: Run, app: AppConfig, target: Pick<PromptTarget, "baseUrl" | "readOnly">, role: string, targets: SpecTarget[], context: RunContext | null, paths: { fixtureImport: string; verifyCommand: string }) {
   const cases = targets.flatMap((target, i) => [
     `### ${i + 1}. ${target.file}`,
     ``,
@@ -94,7 +98,8 @@ export function buildWritePrompt(run: Run, app: AppConfig, role: string, targets
     ``,
     `## Setup`,
     ``,
-    `- Live URL: ${app.baseUrl}. Tests use relative paths (page.goto("/admin/reviews")); baseURL is set.`,
+    `- Live URL: ${target.baseUrl}. Tests use relative paths (page.goto("/admin/reviews")); baseURL is set.`,
+    ...(target.readOnly ? [`- ${readOnlyRule} This applies to the tests and to your own browsing.`] : []),
     `- Every test here runs as the "${role}" role. The session is already signed in, so never log in or out.`,
     `- You have a Playwright browser (the playwright MCP tools) that is signed in as ${role} on the live URL. Use it to open the pages each case touches and find real, stable selectors before you write. Don't guess selectors from the code alone.`,
     context ? `- The app's code (${context.head.label} at ${shortSha(context.head.sha)}) is in ${context.codeDir.split("\\").join("/")} if you need to read it.` : `- The app's code isn't available; rely on the browser.`,
@@ -145,7 +150,7 @@ export function buildWritePrompt(run: Run, app: AppConfig, role: string, targets
   ].join("\n");
 }
 
-export function buildRepairPrompt(run: Run, app: AppConfig, role: string, targets: RepairTarget[], paths: { fixtureImport: string; verifyCommand: string }) {
+export function buildRepairPrompt(run: Run, app: AppConfig, baseUrl: string, role: string, targets: RepairTarget[], paths: { fixtureImport: string; verifyCommand: string }) {
   const cases = targets.flatMap((target, i) => [
     `### ${i + 1}. ${target.file}`,
     ``,
@@ -166,7 +171,7 @@ export function buildRepairPrompt(run: Run, app: AppConfig, role: string, target
     ``,
     `## Setup`,
     ``,
-    `- Live URL: ${app.baseUrl}. The tests run as the "${role}" role and are already signed in.`,
+    `- Live URL: ${baseUrl}. The tests run as the "${role}" role and are already signed in.`,
     `- The test files are in the current directory. They import from "${paths.fixtureImport}"; keep that.`,
     `- You have a Playwright browser (the playwright MCP tools) signed in as ${role}. Use it to see what the page really does.`,
     ``,

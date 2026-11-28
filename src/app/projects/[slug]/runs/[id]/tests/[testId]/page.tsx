@@ -5,9 +5,11 @@ import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { PageHeader, Section, Skeleton } from "@/components/page-header";
 import { CaseStatusBadge, VerdictBadge, verdictDescriptions } from "@/components/status-badge";
-import { formatDuration, parseDiff, pluralize, scenarioTitle, shortId } from "@/lib/helpers";
+import { SuitePanel } from "@/components/suite-forms";
+import { formatDuration, isActive, parseDiff, pluralize, scenarioTitle, shortId } from "@/lib/helpers";
 import { readRunFile, repairDiffPath } from "@/lib/run-files";
 import { getCase, getRun } from "@/lib/runs";
+import { getSuitePanel } from "@/lib/suite";
 import type { DiffLine } from "@/types/dashboard.types";
 import type { Artifact } from "@/types/shared.types";
 
@@ -29,10 +31,11 @@ async function TestDetail({ params }: { params: Promise<{ slug: string; id: stri
   const { testCase, artifacts } = detail;
   const [spec, repairDiff] = testCase.specPath ? await Promise.all([readRunFile(testCase.specPath), readRunFile(repairDiffPath(run.id, path.basename(testCase.specPath)))]) : [null, null];
   const repairChanges = repairDiff ? parseDiff(repairDiff) : [];
+  const suite = isActive(run.status) ? null : await getSuitePanel(run, testCase);
   const videos = artifacts.filter((artifact) => artifact.type === "video");
   const screenshots = artifacts.filter((artifact) => artifact.type === "screenshot");
   const traces = artifacts.filter((artifact) => artifact.type === "trace");
-  const meta = [`as ${testCase.role}`, testCase.kind === "edge" ? "edge case" : "base case", testCase.durationMs !== null ? formatDuration(testCase.durationMs) : null].filter(Boolean).join(" · ");
+  const meta = [`as ${testCase.role}`, testCase.kind === "edge" ? "edge case" : "base case", testCase.mutates ? "changes data" : "read-only", testCase.durationMs !== null ? formatDuration(testCase.durationMs) : null].filter(Boolean).join(" · ");
 
   return (
     <>
@@ -59,6 +62,8 @@ async function TestDetail({ params }: { params: Promise<{ slug: string; id: stri
           {testCase.notes && <p className="mt-2 whitespace-pre-line">{testCase.notes}</p>}
         </div>
       )}
+
+      {suite && <SuitePanel data={suite} slug={app.slug}/>}
 
       {repairChanges.length > 0 && <RepairChanges lines={repairChanges}/>}
 

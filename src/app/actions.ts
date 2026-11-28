@@ -6,27 +6,32 @@ import { z } from "zod";
 import { db, schema } from "@/db";
 import { findApp, upsertApp } from "@/db/apps";
 import { loadAppConfig, saveAppConfig, saveNewAppConfig } from "@/lib/app-config";
-import { claudeSteps, modelChoices, parseGates, pausedGate, retrySteps, runSteps, savedSecretMask, secretEnvNames, slugify, stepLabel } from "@/lib/helpers";
+import { commitDistances, fetchOrigin, listBranches, localRef } from "@/lib/git";
+import { claudeSteps, environmentDepths, featureHeadRef, findEnvironment, loginNames, loginRoles, modelChoices, newEnvironmentValue, parseGates, pausedGate, pickParent, pluralize, retrySteps, runSteps, savedSecretMask, secretEnvNames, slugify, stepLabel } from "@/lib/helpers";
 import { launchRunner } from "@/lib/launch-runner";
 import { checkLogin } from "@/lib/login-check";
 import { editedCaseSchema } from "@/lib/plan-schema";
-import { buildAppConfig, parseProjectForm, secretUpdates } from "@/lib/project-input";
+import { addEnvironment, buildAppConfig, environmentSecretUpdates, parseNewEnvironment, parseProjectForm, secretUpdates } from "@/lib/project-input";
 import { launchNextQueuedRun, markRunCancelled, requeueRun } from "@/lib/run-queue";
 import { getRun, updatePlannedCases } from "@/lib/runs";
 import { getSecrets, pruneSecrets, saveSecrets } from "@/lib/secrets";
-import type { FormState, ProjectInput, TestLoginRequest } from "@/types/dashboard.types";
+import { addCaseToSuite, addPassedCases, getSuiteTest, restoreSuiteTest, retireSuiteTest } from "@/lib/suite";
+import type { EnvironmentCandidate, FormState, ParentGuess, ProjectInput, RepoBranches, TestLoginRequest } from "@/types/dashboard.types";
 import type { AppConfig, LoginCheckResult, StepModels } from "@/types/shared.types";
+
+const modelField = z.enum(["default", ...modelChoices], "Pick a model for each step.").default("default");
 
 const startRunSchema = z.object({
   app: z.string().min(1, "Pick a project."),
   scenario: z.enum(schema.scenarioEnum.enumValues),
-  depth: z.enum(schema.depthEnum.enumValues),
-  featureRef: z.string().trim(),
-  compareRef: z.string().trim(),
-  maxTests: z.union([z.literal(""), z.coerce.number().int("Max tests must be a whole number.").min(1, "Max tests must be at least 1.").max(100, "Max tests can be at most 100.")]),
-  planning: z.enum(["default", ...modelChoices], "Pick a model for each step."),
-  writing: z.enum(["default", ...modelChoices], "Pick a model for each step."),
-  repairing: z.enum(["default", ...modelChoices], "Pick a model for each step.")
+  depth: z.enum(schema.depthEnum.enumValues).default("base"),
+  featureRef: z.string().trim().default(""),
+  environment: z.string().trim().min(1, "Pick an environment."),
+  targetUrl: z.union([z.literal(""), z.url("The feature URL must be a full URL, like https://my-feature.example.com.")]).default(""),
+  maxTests: z.union([z.literal(""), z.coerce.number().int("Max tests must be a whole number.").min(1, "Max tests must be at least 1.").max(100, "Max tests can be at most 100.")]).default(""),
+  planning: modelField,
+  writing: modelField,
+  repairing: modelField
 });
 
 export async function startRun(_prev: FormState, formData: FormData): Promise<FormState> {
@@ -34,10 +39,25 @@ export async function startRun(_prev: FormState, formData: FormData): Promise<Fo
   if (!parsed.success) return { error: parsed.error.issues[0].message };
 
   const input = parsed.data;
-  if (input.scenario === "feature" && !input.featureRef) return { error: "A feature run needs a branch, PR or commit range." };
+  const feature = input.scenario === "feature";
+  const smoke = input.scenario === "smoke";
+  if (feature && !input.featureRef) return { error: "A feature run needs a branch, PR or commit range." };
 
-  const app = await loadAppConfig(input.app).catch(() => null);
+  let app = await loadAppConfig(input.app).catch(() => null);
   if (!app) return { error: `No config found for ${input.app} in qa-apps/.` };
+
+  let branch = input.environment;
+  if (input.scenario === "codebase" && branch === newEnvironmentValue) {
+    const created = await createEnvironment(app, formData.get("newEnvironment"));
+    if (typeof created === "string") return { error: created };
+    app = created;
+    branch = created.environments.at(-1)!.branch;
+  }
+
+  const env = findEnvironment(app, branch);
+  if (!env) return { error: `${app.name} has no ${branch} environment.` };
+  const targetUrl = feature && input.targetUrl ? input.targetUrl : null;
+  if (!targetUrl && !env.baseUrl) return { error: `${env.branch} has no URL yet. Add it on the project's edit page${feature ? ", or give a feature URL" : ""}.` };
 
   const models: StepModels = {}
   for (const step of claudeSteps) {
@@ -52,17 +72,96 @@ export async function startRun(_prev: FormState, formData: FormData): Promise<Fo
       appId: appRow.id,
       scenario: input.scenario,
       depth: input.depth,
-      maxTests: input.maxTests === "" ? null : input.maxTests,
-      models,
-      pauseBefore: parseGates(formData.getAll("pauseBefore")),
-      compareRef: input.compareRef || app.compareBranch,
-      featureRef: input.scenario === "feature" ? input.featureRef : null
+      maxTests: smoke || input.maxTests === "" ? null : input.maxTests,
+      models: smoke ? {} : models,
+      pauseBefore: smoke ? [] : parseGates(formData.getAll("pauseBefore")),
+      environment: env.branch,
+      featureRef: feature ? input.featureRef : null,
+      targetUrl
     })
     .returning();
 
   launchRunner(run.id);
   revalidatePath("/", "layout");
   redirect(`/projects/${app.slug}/runs/${run.id}`);
+}
+
+async function createEnvironment(app: AppConfig, raw: FormDataEntryValue | null): Promise<AppConfig | string> {
+  const input = parseNewEnvironment(raw);
+  if (typeof input === "string") return input;
+  if (findEnvironment(app, input.branch)) return `${input.branch} already has an environment. Pick it from the list.`;
+  if (!findEnvironment(app, input.parent)) return `Pick a parent environment for ${input.branch}.`;
+
+  const config = addEnvironment(app, input);
+  const env = config.environments.at(-1)!;
+  const appRow = await upsertApp(config);
+
+  try {
+    const source = input.copyFrom ? findEnvironment(app, input.copyFrom) : null;
+    if (source) {
+      const roles = loginRoles(app);
+      const sourceNames = roles.map((role) => loginNames(app.slug, source, role));
+      const saved = await getSecrets(appRow.id, [...sourceNames.flatMap((names) => [names.emailEnv, names.passwordEnv]), ...(source.bypassSecretEnv ? [source.bypassSecretEnv] : [])]);
+      const copied: Record<string, string> = {};
+      roles.forEach((role, i) => {
+        const target = env.logins[role];
+        const email = saved[sourceNames[i].emailEnv];
+        const password = saved[sourceNames[i].passwordEnv];
+        if (email) copied[target.emailEnv] = email;
+        if (password) copied[target.passwordEnv] = password;
+      });
+      const bypass = input.bypassSecret || (source.bypassSecretEnv ? saved[source.bypassSecretEnv] : "");
+      if (env.bypassSecretEnv && bypass) copied[env.bypassSecretEnv] = bypass;
+      await saveSecrets(appRow.id, copied);
+    } else {
+      await saveSecrets(appRow.id, environmentSecretUpdates(env, input, {}));
+    }
+  } catch (err) {
+    return err instanceof Error ? err.message : "Couldn't save the logins.";
+  }
+
+  await saveAppConfig(config);
+  return config;
+}
+
+export async function detectParent(slug: string, featureRef: string): Promise<ParentGuess> {
+  const ref = featureRef.trim();
+  const app = ref ? await loadAppConfig(slug).catch(() => null) : null;
+  if (!app) return { branch: null, message: "" };
+
+  const head = await localRef(app.repoPath, featureHeadRef(ref));
+  if (!head) return { branch: null, message: `Can't find ${ref} in the local repo, so pick the parent by hand.` };
+
+  const depths = environmentDepths(app.environments, app.mainBranch);
+  return guessParent(app.repoPath, head, [...depths].map(([branch, depth]) => ({ branch, depth })));
+}
+
+async function guessParent(repoPath: string, head: string, candidates: EnvironmentCandidate[]): Promise<ParentGuess> {
+  const distances = await commitDistances(repoPath, head, candidates.map((candidate) => candidate.branch));
+  const branch = pickParent(distances, new Map(candidates.map((candidate) => [candidate.branch, candidate.depth])));
+  const distance = distances.find((entry) => entry.branch === branch);
+  if (!branch || !distance) return { branch: null, message: "No environment shares history with it, so pick the parent by hand." };
+  return { branch, message: distance.commits === 0 ? `Already merged into ${branch}.` : `${pluralize(distance.commits, "commit")} since it left ${branch}.` }
+}
+
+const candidatesSchema = z.array(z.object({ branch: z.string().min(1), depth: z.number().int().min(0) }));
+
+export async function suggestEnvironmentParent(repoPath: string, branch: string, candidates: EnvironmentCandidate[]): Promise<ParentGuess> {
+  const parsed = candidatesSchema.safeParse(candidates);
+  if (!parsed.success || !branch.trim() || !repoPath.trim() || parsed.data.length === 0) return { branch: null, message: "" };
+  const head = await localRef(repoPath, branch.trim());
+  if (!head) return { branch: null, message: `Can't find ${branch} in the local repo, so pick the parent by hand.` };
+  const guess = await guessParent(repoPath, head, parsed.data);
+  return guess.branch ? { ...guess, message: `From git: ${guess.message}` } : guess;
+}
+
+export async function listRepoBranches(repoPath: string, fetch: boolean): Promise<RepoBranches> {
+  const path = repoPath.trim();
+  if (!path) return { branches: [], message: "" };
+  if (!(await localRef(path, "HEAD"))) return { branches: [], message: "That path isn't a git repo, so type the branch names." };
+  const fetched = fetch ? await fetchOrigin(path, 30_000).then(() => true, () => false) : null;
+  const branches = await listBranches(path);
+  return { branches, message: fetched === false ? "Couldn't fetch from origin; showing the branches already in the local repo." : "" }
 }
 
 const retryRunSchema = z.object({
@@ -85,12 +184,25 @@ export async function retryRun(_prev: FormState, formData: FormData): Promise<Fo
   return {}
 }
 
-const continueRunSchema = z.object({
+const runIdSchema = z.object({
   runId: z.uuid()
 });
 
+export async function repairSmokeRun(_prev: FormState, formData: FormData): Promise<FormState> {
+  const parsed = runIdSchema.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) return { error: "Pick a run to repair." };
+
+  const found = await getRun(parsed.data.runId);
+  if (found?.run.scenario !== "smoke") return { error: "Only smoke runs are repaired this way." };
+  if (!(await requeueRun(parsed.data.runId, "repairing", ["done"]))) return { error: "This run is already being repaired." };
+
+  launchRunner(parsed.data.runId);
+  revalidatePath("/", "layout");
+  return {}
+}
+
 export async function continueRun(_prev: FormState, formData: FormData): Promise<FormState> {
-  const parsed = continueRunSchema.safeParse(Object.fromEntries(formData));
+  const parsed = runIdSchema.safeParse(Object.fromEntries(formData));
   if (!parsed.success) return { error: "Pick a run to continue." };
   return resumeRun(parsed.data.runId);
 }
@@ -134,9 +246,13 @@ export async function saveCasePlan(_prev: FormState, formData: FormData): Promis
 
   const found = await getRun(runId);
   if (!found) return { error: "This run no longer exists." };
-  const roles = Object.keys((await loadAppConfig(found.app.slug)).roles);
+  const config = await loadAppConfig(found.app.slug);
+  const roles = Object.keys(config.roles);
   const badRole = cases.data.findIndex((testCase) => !roles.includes(testCase.role));
   if (badRole !== -1) return { error: `Case ${badRole + 1} uses a role this project doesn't have.` };
+  const env = findEnvironment(config, found.run.environment);
+  const mutating = cases.data.findIndex((testCase) => testCase.mutates);
+  if (env?.readOnly && mutating !== -1) return { error: `${env.branch} is read-only, so case ${mutating + 1} can't change data. Untick "Changes data" or delete it.` };
 
   const failed = await updatePlannedCases(runId, cases.data);
   if (failed) return { error: failed };
@@ -146,12 +262,8 @@ export async function saveCasePlan(_prev: FormState, formData: FormData): Promis
   return {}
 }
 
-const cancelRunSchema = z.object({
-  runId: z.uuid()
-});
-
 export async function cancelRun(_prev: FormState, formData: FormData): Promise<FormState> {
-  const parsed = cancelRunSchema.safeParse(Object.fromEntries(formData));
+  const parsed = runIdSchema.safeParse(Object.fromEntries(formData));
   if (!parsed.success) return { error: "Pick a run to cancel." };
 
   const cancelled = await markRunCancelled(parsed.data.runId);
@@ -165,6 +277,7 @@ export async function cancelRun(_prev: FormState, formData: FormData): Promise<F
 export async function createProject(_prev: FormState, formData: FormData): Promise<FormState> {
   const input = parseProjectForm(formData);
   if (typeof input === "string") return { error: input };
+  if (!input.environments[0].baseUrl) return { error: "Add the live URL of the main environment." };
 
   const slug = slugify(input.name);
   if (!slug) return { error: "The name needs at least one letter or number." };
@@ -204,8 +317,9 @@ export async function updateProject(slug: string, _prev: FormState, formData: Fo
 
 const testLoginSchema = z.object({
   slug: z.string().nullable(),
+  originalBranch: z.string().nullable(),
   originalRole: z.string().nullable(),
-  baseUrl: z.url("Add a full Live URL first."),
+  baseUrl: z.url("Add a full Live URL for this environment first."),
   loginUrl: z.string().trim(),
   email: z.email("Add a login email first."),
   password: z.string().min(1, "Add a password first."),
@@ -219,8 +333,10 @@ export async function testLogin(request: TestLoginRequest): Promise<LoginCheckRe
 
   const input = parsed.data;
   const existing = input.slug ? await loadAppConfig(input.slug).catch(() => null) : null;
+  const env = existing ? findEnvironment(existing, input.originalBranch) : null;
   const savedRole = input.originalRole ? existing?.roles[input.originalRole] : undefined;
   const savedLogin = savedRole && !("skip" in savedRole) ? savedRole : undefined;
+  const names = existing && env && savedLogin && input.originalRole ? loginNames(existing.slug, env, input.originalRole) : null;
   const appRow = existing ? await findApp(existing.slug) : null;
   let saved: Record<string, string> = {}
   try {
@@ -229,10 +345,10 @@ export async function testLogin(request: TestLoginRequest): Promise<LoginCheckRe
     return { ok: false, message: err instanceof Error ? err.message : "Couldn't read the saved logins." };
   }
 
-  const password = input.password === savedSecretMask ? savedLogin && saved[savedLogin.passwordEnv] : input.password;
+  const password = input.password === savedSecretMask ? names && saved[names.passwordEnv] : input.password;
   if (!password) return { ok: false, message: "No saved password for this role yet. Type one in to test it." };
 
-  const savedBypass = existing?.bypassSecretEnv ? saved[existing.bypassSecretEnv] : undefined;
+  const savedBypass = env?.bypassSecretEnv ? saved[env.bypassSecretEnv] : undefined;
   const bypassSecret = input.protectedPreview ? (input.bypassSecret === savedSecretMask ? savedBypass : input.bypassSecret) || null : null;
   if (input.protectedPreview && !bypassSecret) return { ok: false, message: "Add the Vercel bypass secret first." };
 
@@ -248,4 +364,59 @@ async function storeLogins(config: AppConfig, input: ProjectInput, appId: string
   } catch (err) {
     return { error: err instanceof Error ? err.message : "Couldn't save the logins." };
   }
+}
+
+const addToSuiteSchema = z.object({
+  caseId: z.uuid(),
+  supersedesId: z.union([z.literal(""), z.uuid()]).default(""),
+  mutates: z.literal("on").optional()
+});
+
+export async function addToSuite(_prev: FormState, formData: FormData): Promise<FormState> {
+  const parsed = addToSuiteSchema.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) return { error: "Couldn't read the form." };
+
+  const failure = await addCaseToSuite(parsed.data.caseId, parsed.data.supersedesId || null, parsed.data.mutates === "on");
+  if (failure) return { error: failure };
+  revalidatePath("/", "layout");
+  return {}
+}
+
+export async function addPassedToSuite(_prev: FormState, formData: FormData): Promise<FormState> {
+  const parsed = runIdSchema.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) return { error: "Pick a run." };
+
+  const { error } = await addPassedCases(parsed.data.runId);
+  revalidatePath("/", "layout");
+  return error ? { error } : {}
+}
+
+const retireSchema = z.object({
+  suiteTestId: z.uuid(),
+  commit: z.string().trim().min(1, "Give the commit where the behaviour stops.")
+});
+
+export async function retireTest(_prev: FormState, formData: FormData): Promise<FormState> {
+  const parsed = retireSchema.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) return { error: parsed.error.issues[0].message };
+
+  const found = await getSuiteTest(parsed.data.suiteTestId);
+  if (!found) return { error: "This suite test no longer exists." };
+  const config = await loadAppConfig(found.app.slug);
+  const failure = await retireSuiteTest(found.test, config.repoPath, parsed.data.commit);
+  if (failure) return { error: failure };
+  revalidatePath("/", "layout");
+  return {}
+}
+
+const restoreSchema = z.object({
+  suiteTestId: z.uuid()
+});
+
+export async function restoreTest(_prev: FormState, formData: FormData): Promise<FormState> {
+  const parsed = restoreSchema.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) return { error: "Pick a suite test." };
+  await restoreSuiteTest(parsed.data.suiteTestId);
+  revalidatePath("/", "layout");
+  return {}
 }

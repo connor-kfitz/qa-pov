@@ -1,8 +1,9 @@
 import { count, desc, eq, inArray, sum } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { listAppConfigs, loadAppConfig } from "@/lib/app-config";
-import { buildNavBranches } from "@/lib/helpers";
-import type { NavProject, Project, ProjectRun } from "@/types/dashboard.types";
+import { buildNavBranches, parentBranch, primaryUrl } from "@/lib/helpers";
+import type { EnvironmentSummary, NavProject, Project, ProjectRun } from "@/types/dashboard.types";
+import type { AppConfig } from "@/types/shared.types";
 
 export async function listProjects(): Promise<Project[]> {
   const [configs, apps, latestRuns, runCounts] = await Promise.all([
@@ -14,7 +15,7 @@ export async function listProjects(): Promise<Project[]> {
 
   const projects = new Map<string, Project>();
   for (const config of configs) {
-    projects.set(config.slug, { slug: config.slug, name: config.name, baseUrl: config.baseUrl, roles: Object.keys(config.roles), app: null, runCount: 0, latestRun: null });
+    projects.set(config.slug, { slug: config.slug, name: config.name, baseUrl: primaryUrl(config), environments: environmentSummaries(config), roles: Object.keys(config.roles), app: null, runCount: 0, latestRun: null });
   }
   for (const app of apps) {
     const existing = projects.get(app.slug);
@@ -22,6 +23,7 @@ export async function listProjects(): Promise<Project[]> {
       slug: app.slug,
       name: existing?.name ?? app.name,
       baseUrl: existing?.baseUrl ?? app.baseUrl,
+      environments: existing?.environments ?? [],
       roles: existing?.roles ?? [],
       app,
       runCount: runCounts.find((row) => row.appId === app.id)?.total ?? 0,
@@ -43,7 +45,7 @@ export async function listNavProjects(): Promise<NavProject[]> {
         createdAt: schema.runs.createdAt,
         scenario: schema.runs.scenario,
         featureRef: schema.runs.featureRef,
-        compareRef: schema.runs.compareRef
+        environment: schema.runs.environment
       })
       .from(schema.runs)
       .orderBy(desc(schema.runs.createdAt))
@@ -54,7 +56,7 @@ export async function listNavProjects(): Promise<NavProject[]> {
     name: project.name,
     status: project.latestRun?.status ?? null,
     runCount: project.runCount,
-    branches: buildNavBranches(runs.filter((run) => run.appId === project.app?.id))
+    branches: buildNavBranches(runs.filter((run) => run.appId === project.app?.id), project.environments.map((env) => ({ branch: env.branch, parent: env.parent ?? undefined })), project.environments.find((env) => env.parent === null)?.branch ?? "")
   }));
 }
 
@@ -64,7 +66,8 @@ export async function getProject(slug: string) {
   return {
     slug,
     name: config?.name ?? app.name,
-    baseUrl: config?.baseUrl ?? app.baseUrl,
+    baseUrl: config ? primaryUrl(config) : app.baseUrl,
+    environments: config ? environmentSummaries(config) : [],
     roles: config ? Object.keys(config.roles) : [],
     configured: config !== null,
     app: app ?? null
@@ -90,4 +93,8 @@ export async function listProjectRuns(appId: string): Promise<ProjectRun[]> {
     cases: cases.filter((testCase) => testCase.runId === run.id),
     costUsd: costs.find((row) => row.runId === run.id)?.total ?? null
   }));
+}
+
+function environmentSummaries(config: AppConfig): EnvironmentSummary[] {
+  return config.environments.map((env) => ({ branch: env.branch, parent: parentBranch(env, config.mainBranch), baseUrl: env.baseUrl ?? null, readOnly: env.readOnly }));
 }
