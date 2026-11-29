@@ -5,6 +5,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { eq } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { diffSummary, exportSnapshot, fetchOrigin, isAncestor, resolveRef } from "@/lib/git";
+import { gatherRequirements } from "@/runner/requirements";
 import { shortSha, truncate } from "@/lib/helpers";
 import { snapshotDir } from "@/lib/run-files";
 import type { AppConfig } from "@/types/shared.types";
@@ -33,6 +34,8 @@ export async function prepare({ run, app, env, baseUrl, runDir, secrets }: StepI
     console.log(`${head.label} (${shortSha(head.sha)}) changes ${diff.changedFiles.length} files vs ${base.label}`);
     if (!run.targetUrl && !(await isAncestor(app.repoPath, head.sha, deployed.sha))) console.log(`Warning: ${head.label} isn't merged into ${deployed.label}, so ${baseUrl} may not have it yet`);
   }
+
+  if (run.scenario === "feature") await gatherRequirements(run, app, secrets);
 
   const codeDir = path.join(snapshotDir(run.id), "code");
   await writeSnapshot(app, head.sha, codeDir, diff.patch);

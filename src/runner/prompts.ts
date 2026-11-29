@@ -4,7 +4,7 @@ import type { AppConfig, Run } from "@/types/shared.types";
 
 const readOnlyRule = "This environment is production and read-only. Nothing may create, change or delete data: no saves, submits, uploads, deletes or sign-ups. Only open pages, search, filter and read.";
 
-export function buildPlanPrompt(run: Run, app: AppConfig, target: PromptTarget, context: RunContext, maxTests: number, suite: SuitePromptCase[]) {
+export function buildPlanPrompt(run: Run, app: AppConfig, target: PromptTarget, context: RunContext, maxTests: number, suite: SuitePromptCase[], requirements: string | null) {
   const roles = Object.entries(app.roles).map(([name, role]) => ("skip" in role ? `- ${name}: not signed in (public pages only)` : `- ${name}: signed in as a ${name} user`));
   const allowedKinds = run.depth === "base" ? '"base" only' : '"base" and "edge"';
 
@@ -48,6 +48,26 @@ export function buildPlanPrompt(run: Run, app: AppConfig, target: PromptTarget, 
         ]
       : [];
 
+  const requirementsSection = requirements
+    ? [
+        `## Requirements for this change`,
+        ``,
+        `What the change is meant to do, from its pull request and any acceptance criteria someone pasted:`,
+        ``,
+        "<<<",
+        requirements,
+        ">>>",
+        ``,
+        `List each acceptance criterion these requirements state or clearly imply, one short sentence each, in "criteria". Judge each one against the diff and your plan:`,
+        `- "tested": the diff implements it and a planned case checks it. Put those cases' numbers in "cases" (1 = the first case in "cases").`,
+        `- "untested": the diff implements it but no planned case checks it, for example because the test cap ran out.`,
+        `- "not_in_diff": nothing in the diff implements it. Say in "note" what looks missing, and don't plan a case for it.`,
+        `- "untestable": a browser test can't check it (backend-only, copy sign-off, email content). Say why in "note".`,
+        `Plan cases for the criteria first, then the other risky flows, within the cap.`,
+        ``
+      ]
+    : [];
+
   return [
     `You are planning end-to-end browser tests for a deployed web app. You only plan; another step writes and runs the tests.`,
     ``,
@@ -62,6 +82,7 @@ export function buildPlanPrompt(run: Run, app: AppConfig, target: PromptTarget, 
     ``,
     ...scope,
     ``,
+    ...requirementsSection,
     ...suiteSection,
     `## Depth`,
     ``,
@@ -92,7 +113,8 @@ export function buildPlanPrompt(run: Run, app: AppConfig, target: PromptTarget, 
     `{"cases": [{"title": "Short name of the check", "role": "${Object.keys(app.roles)[0]}", "kind": "base", "mutates": true, "steps": ["Open /some/page", "Click Save"], "expected": "A confirmation message appears and the list shows the new item."}]}`,
     "```",
     `"role" must be one of: ${Object.keys(app.roles).join(", ")}. "kind" may be ${allowedKinds}.`,
-    ...(suite.length > 0 ? [`Add "suiteCase": "${suite[0].key}" to a case only when it updates that suite case.`] : [])
+    ...(suite.length > 0 ? [`Add "suiteCase": "${suite[0].key}" to a case only when it updates that suite case.`] : []),
+    ...(requirements ? [`Add "criteria" beside "cases": [{"criterion": "A rating-only review can be saved", "status": "tested", "cases": [1], "note": ""}].`] : [])
   ].join("\n");
 }
 

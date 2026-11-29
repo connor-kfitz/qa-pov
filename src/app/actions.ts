@@ -3,20 +3,22 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
+import { eq } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { findApp, upsertApp } from "@/db/apps";
 import { loadAppConfig, saveAppConfig, saveNewAppConfig } from "@/lib/app-config";
 import { commitDistances, fetchOrigin, listBranches, localRef } from "@/lib/git";
-import { claudeSteps, environmentDepths, featureHeadRef, findEnvironment, loginNames, loginRoles, modelChoices, newEnvironmentValue, parseGates, pausedGate, pickParent, pluralize, retrySteps, runSteps, savedSecretMask, secretEnvNames, slugify, stepLabel } from "@/lib/helpers";
+import { claudeSteps, environmentDepths, featureHeadRef, findEnvironment, jiraSecretNames, loginNames, loginRoles, modelChoices, newEnvironmentValue, normalizeJiraUrl, parseJiraProjects, parseGates, pausedGate, pickParent, pluralize, retrySteps, runSteps, savedSecretMask, secretEnvNames, slugify, stepLabel } from "@/lib/helpers";
 import { launchRunner } from "@/lib/launch-runner";
 import { checkLogin } from "@/lib/login-check";
 import { editedCaseSchema } from "@/lib/plan-schema";
 import { addEnvironment, buildAppConfig, environmentSecretUpdates, parseNewEnvironment, parseProjectForm, secretUpdates } from "@/lib/project-input";
 import { launchNextQueuedRun, markRunCancelled, requeueRun } from "@/lib/run-queue";
 import { getRun, updatePlannedCases } from "@/lib/runs";
-import { getSecrets, pruneSecrets, saveSecrets } from "@/lib/secrets";
+import { checkJira, checkJiraProject } from "@/lib/jira";
+import { deleteSecrets, getSecrets, pruneSecrets, saveSecrets } from "@/lib/secrets";
 import { addCaseToSuite, addPassedCases, getSuiteCase, getSuiteOptions, restoreSuiteCase, retireSuiteCase } from "@/lib/suite";
-import type { EnvironmentCandidate, FormState, ParentGuess, ProjectInput, RepoBranches, SuiteCaseOption, TestLoginRequest } from "@/types/dashboard.types";
+import type { EnvironmentCandidate, FormState, JiraTestRequest, ParentGuess, ProjectInput, RepoBranches, SuiteCaseOption, TestLoginRequest } from "@/types/dashboard.types";
 import type { AppConfig, LoginCheckResult, StepModels } from "@/types/shared.types";
 
 const modelField = z.enum(["default", ...modelChoices], "Pick a model for each step.").default("default");
@@ -28,6 +30,7 @@ const startRunSchema = z.object({
   featureRef: z.string().trim().default(""),
   environment: z.string().trim().min(1, "Pick an environment."),
   targetUrl: z.union([z.literal(""), z.url("The feature URL must be a full URL, like https://my-feature.example.com.")]).default(""),
+  criteriaInput: z.string().trim().max(20_000, "Keep the acceptance criteria under 20,000 characters.").default(""),
   maxTests: z.union([z.literal(""), z.coerce.number().int("Max tests must be a whole number.").min(1, "Max tests must be at least 1.").max(100, "Max tests can be at most 100.")]).default(""),
   planning: modelField,
   writing: modelField,
@@ -77,7 +80,8 @@ export async function startRun(_prev: FormState, formData: FormData): Promise<Fo
       pauseBefore: smoke ? [] : parseGates(formData.getAll("pauseBefore")),
       environment: env.branch,
       featureRef: feature ? input.featureRef : null,
-      targetUrl
+      targetUrl,
+      criteriaInput: feature && input.criteriaInput ? input.criteriaInput : null
     })
     .returning();
 
@@ -218,6 +222,28 @@ async function resumeRun(runId: string): Promise<FormState> {
   return {}
 }
 
+const requirementsSchema = z.object({
+  runId: z.uuid(),
+  intent: z.enum(["save", "continue"]),
+  text: z.string().max(20_000, "Keep the requirements under 20,000 characters.")
+});
+
+export async function saveRequirements(_prev: FormState, formData: FormData): Promise<FormState> {
+  const parsed = requirementsSchema.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) return { error: parsed.error.issues[0].message };
+
+  const { runId, intent, text } = parsed.data;
+  const found = await getRun(runId);
+  if (!found || pausedGate(found.run) !== "planning") return { error: "This run isn't paused before Plan anymore." };
+  const current = found.run.requirements ?? { text: "", pullRequest: null, pasted: false, jiraKeys: [], notes: [] }
+  const changed = text.trim() !== current.text.trim();
+  await db.update(schema.runs).set({ requirements: { ...current, text: text.trim(), pasted: current.pasted || changed } }).where(eq(schema.runs.id, runId));
+  if (intent === "continue") return resumeRun(runId);
+
+  revalidatePath(`/projects/${found.app.slug}/runs/${runId}`);
+  return {}
+}
+
 const casePlanSchema = z.object({
   runId: z.uuid(),
   intent: z.enum(["save", "continue"]),
@@ -338,6 +364,71 @@ const testLoginSchema = z.object({
   protectedPreview: z.boolean(),
   bypassSecret: z.string()
 });
+
+const jiraSettingsSchema = z.object({
+  slug: z.string().min(1),
+  intent: z.enum(["save", "remove"]),
+  baseUrl: z.string().default(""),
+  email: z.string().trim().default(""),
+  token: z.string().trim().default(""),
+  projects: z.string().default("")
+});
+
+async function resolveJiraInput(slug: string, baseUrl: string, token: string, projectsInput: string) {
+  const config = await loadAppConfig(slug).catch(() => null);
+  if (!config) return "This project has no config.";
+  const url = normalizeJiraUrl(baseUrl);
+  if (url === null) return "The site URL must be a full URL, like https://acme.atlassian.net.";
+  if (!url) return "Add the Jira site URL.";
+  const projects = parseJiraProjects(projectsInput);
+  if (!projects) return "Project keys are letters and numbers, like QMP or OPS2, separated by commas.";
+  if (projects.length === 0) return "Add at least one project key, like QMP, so only that project's tickets are read.";
+  const appRow = await upsertApp(config);
+  const names = jiraSecretNames(slug);
+  const savedToken = token === savedSecretMask ? (await getSecrets(appRow.id, [names.token]))[names.token] : token;
+  if (!savedToken) return "Add an API token.";
+  return { appId: appRow.id, names, baseUrl: url, token: savedToken, projects }
+}
+
+export async function saveJiraSettings(_prev: FormState, formData: FormData): Promise<FormState> {
+  const parsed = jiraSettingsSchema.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) return { error: "Couldn't read the Jira settings." };
+  const { slug, intent, baseUrl, email, token, projects } = parsed.data;
+
+  if (intent === "remove") {
+    const app = await findApp(slug);
+    if (app) await deleteSecrets(app.id, Object.values(jiraSecretNames(slug)));
+    revalidatePath(`/projects/${slug}/edit`);
+    return {}
+  }
+
+  try {
+    const resolved = await resolveJiraInput(slug, baseUrl, token, projects);
+    if (typeof resolved === "string") return { error: resolved };
+    await saveSecrets(resolved.appId, { [resolved.names.baseUrl]: resolved.baseUrl, [resolved.names.token]: resolved.token, [resolved.names.projects]: resolved.projects.join(", "), ...(email && { [resolved.names.email]: email }) });
+    if (!email) await deleteSecrets(resolved.appId, [resolved.names.email]);
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "Couldn't save the Jira settings." };
+  }
+  revalidatePath(`/projects/${slug}/edit`);
+  return {}
+}
+
+export async function testJiraConnection(request: JiraTestRequest): Promise<LoginCheckResult> {
+  try {
+    const resolved = await resolveJiraInput(request.slug, request.baseUrl, request.token.trim(), request.projects);
+    if (typeof resolved === "string") return { ok: false, message: resolved };
+    const connection = { baseUrl: resolved.baseUrl, email: request.email.trim(), token: resolved.token, projects: resolved.projects }
+    const name = await checkJira(connection);
+    const unseen: string[] = [];
+    for (const project of resolved.projects) await checkJiraProject(connection, project).catch(() => unseen.push(project));
+    const host = new URL(resolved.baseUrl).host;
+    if (unseen.length > 0) return { ok: false, message: `Connected to ${host} as ${name}, but can't see project ${unseen.join(", ")}. Check the key or the account's access.` };
+    return { ok: true, message: `Connected to ${host} as ${name}; can see ${resolved.projects.join(", ")}.` };
+  } catch (err) {
+    return { ok: false, message: err instanceof Error ? err.message : "Couldn't reach Jira." };
+  }
+}
 
 export async function testLogin(request: TestLoginRequest): Promise<LoginCheckResult> {
   const parsed = testLoginSchema.safeParse(request);

@@ -2,11 +2,12 @@ import { Suspense } from "react";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { PageHeader, Skeleton } from "@/components/page-header";
+import { JiraSettings } from "@/components/jira-settings";
 import { ProjectForm } from "@/components/project-form";
 import { findApp } from "@/db/apps";
 import { loadAppConfig } from "@/lib/app-config";
 import { listBranches } from "@/lib/git";
-import { loginNames, loginRoles, secretEnvNames } from "@/lib/helpers";
+import { jiraSecretNames, loginNames, loginRoles, secretEnvNames } from "@/lib/helpers";
 import { getSecrets, secretStatus } from "@/lib/secrets";
 
 export default function EditProjectPage({ params }: PageProps<"/projects/[slug]/edit">) {
@@ -25,7 +26,13 @@ async function EditProject({ params }: { params: Promise<{ slug: string }> }) {
 
   const app = await findApp(slug);
   const emailNames = config.environments.flatMap((env) => loginRoles(config).map((role) => loginNames(slug, env, role).emailEnv));
-  const [savedSecrets, emails, branches] = await Promise.all([secretStatus(app?.id ?? null, secretEnvNames(config)), app ? getSecrets(app.id, emailNames).catch(() => ({})) : {}, listBranches(config.repoPath)]);
+  const jira = jiraSecretNames(slug);
+  const [savedSecrets, emails, branches, jiraSaved] = await Promise.all([
+    secretStatus(app?.id ?? null, secretEnvNames(config)),
+    app ? getSecrets(app.id, emailNames).catch(() => ({})) : {},
+    listBranches(config.repoPath),
+    app ? getSecrets(app.id, [jira.baseUrl, jira.email, jira.projects]).catch((): Record<string, string> => ({})) : Promise.resolve<Record<string, string>>({})
+  ]);
 
   return (
     <>
@@ -38,6 +45,7 @@ async function EditProject({ params }: { params: Promise<{ slug: string }> }) {
         description="Changes apply to future runs; past runs keep the settings they ran with. Saved passwords stay hidden; type over one to replace it."
       />
       <ProjectForm project={{ config, savedSecrets, emails }} branches={branches}/>
+      <JiraSettings data={{ slug, baseUrl: jiraSaved[jira.baseUrl] ?? "", email: jiraSaved[jira.email] ?? "", projects: jiraSaved[jira.projects] ?? "", tokenSaved: savedSecrets[jira.token] ?? false }}/>
     </>
   );
 }

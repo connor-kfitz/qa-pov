@@ -32,6 +32,22 @@ export interface SuiteEnvironmentColumn extends EnvironmentSummary {
   runs: number;
 }
 
+export interface JiraSettingsData {
+  slug: string;
+  baseUrl: string;
+  email: string;
+  projects: string;
+  tokenSaved: boolean;
+}
+
+export interface JiraTestRequest {
+  slug: string;
+  baseUrl: string;
+  email: string;
+  token: string;
+  projects: string;
+}
+
 export interface SuiteCaseOption {
   id: string;
   number: number;

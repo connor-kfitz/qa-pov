@@ -1,6 +1,6 @@
 import type { z } from "zod";
-import type { plannedCaseSchema, playwrightReportSchema, repairReportSchema, repairVerdictSchema, reportSpecSchema, testPlanSchema, writeReportSchema } from "@/lib/plan-schema";
-import type { AppConfig, EnvironmentConfig, Run, RunStatus, Scenario } from "@/types/shared.types";
+import type { criterionAnswerSchema, plannedCaseSchema, playwrightReportSchema, repairReportSchema, repairVerdictSchema, reportSpecSchema, testPlanSchema, writeReportSchema } from "@/lib/plan-schema";
+import type { AppConfig, Depth, EnvironmentConfig, Run, RunStatus, Scenario } from "@/types/shared.types";
 
 export interface ClaudeOptions {
   cwd?: string;
@@ -33,6 +33,15 @@ export interface ClaudeCallTag {
 
 export type PlannedCase = z.infer<typeof plannedCaseSchema>;
 export type TestPlan = z.infer<typeof testPlanSchema>;
+export type CriterionAnswer = z.infer<typeof criterionAnswerSchema>;
+
+export interface PlanParseOptions {
+  roles: string[];
+  depth: Depth;
+  readOnly: boolean;
+  suiteRoles?: Map<string, string>;
+  needsCriteria?: boolean;
+}
 export type RepairVerdict = z.infer<typeof repairVerdictSchema>;
 export type WriteReport = z.infer<typeof writeReportSchema>;
 export type RepairReport = z.infer<typeof repairReportSchema>;

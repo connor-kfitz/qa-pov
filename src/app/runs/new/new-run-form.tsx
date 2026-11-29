@@ -215,6 +215,10 @@ function FeatureFields({ app }: { app: AppOption }) {
           <p className="text-xs text-muted">Leave blank to test the parent URL. It only has the feature once the feature is merged there.</p>
         </Field>
       </div>
+      <Field label="Acceptance criteria" htmlFor="criteriaInput" hint="Optional">
+        <textarea id="criteriaInput" name="criteriaInput" rows={4} placeholder={"One per line, e.g.\n- An admin can save a review with only a rating"} className={inputClass}/>
+        <p className="text-xs text-muted">The pull request&apos;s description and any Jira tickets it mentions are read automatically. Plan checks each criterion against the diff and plans tests for them first.</p>
+      </Field>
     </>
   );
 }

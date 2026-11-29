@@ -33,6 +33,7 @@ const { values } = parseArgs({
     feature: { type: "string" },
     env: { type: "string" },
     url: { type: "string" },
+    criteria: { type: "string" },
     from: { type: "string" },
     "plan-model": { type: "string" },
     "write-model": { type: "string" },
@@ -100,7 +101,8 @@ async function createRun() {
       pauseBefore: scenario === "smoke" ? [] : parsePauseFlag(app.pauseBefore ?? []),
       environment,
       featureRef: scenario === "feature" ? values.feature! : null,
-      targetUrl: scenario === "feature" ? (values.url ?? null) : null
+      targetUrl: scenario === "feature" ? (values.url ?? null) : null,
+      criteriaInput: scenario === "feature" ? (values.criteria?.trim() || null) : null
     })
     .returning();
   return run.id;

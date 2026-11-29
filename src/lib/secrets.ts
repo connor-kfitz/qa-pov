@@ -36,6 +36,11 @@ export async function secretStatus(appId: string | null, names: string[]) {
   return Object.fromEntries(names.map((name) => [name, rows.some((row) => row.name === name)]));
 }
 
+export async function deleteSecrets(appId: string, names: string[]) {
+  if (names.length === 0) return;
+  await db.delete(schema.projectSecrets).where(and(eq(schema.projectSecrets.appId, appId), inArray(schema.projectSecrets.name, names)));
+}
+
 export async function pruneSecrets(appId: string, keep: string[]) {
   const unused = keep.length > 0 ? notInArray(schema.projectSecrets.name, keep) : undefined;
   await db.delete(schema.projectSecrets).where(and(eq(schema.projectSecrets.appId, appId), unused));

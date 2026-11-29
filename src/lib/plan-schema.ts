@@ -19,8 +19,16 @@ export const editedCaseSchema = plannedCaseSchema.extend({
   suiteCaseId: z.uuid().nullable().default(null)
 });
 
+export const criterionAnswerSchema = z.object({
+  criterion: z.string().trim().min(1),
+  status: z.enum(["tested", "untested", "not_in_diff", "untestable"]),
+  cases: z.array(z.number().int().positive()).default([]),
+  note: z.string().default("")
+});
+
 export const testPlanSchema = z.object({
-  cases: z.array(answeredCaseSchema).min(1)
+  cases: z.array(answeredCaseSchema).min(1),
+  criteria: z.array(criterionAnswerSchema).default([])
 });
 
 export const repairVerdictSchema = z.object({

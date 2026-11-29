@@ -58,6 +58,20 @@ Every run's test case links to its suite case, and the case's page
 (`/projects/<slug>/suite/<n>`) lists its results across runs. The suite lives
 only in Postgres; nothing is committed to the target repo.
 
+A feature run also reads what the change is meant to do: the pull request's
+description (found with `gh` from a PR number or the branch's PR) plus any
+acceptance criteria pasted on the New run form or passed with `--criteria`.
+With Jira connected on the project's edit page (site URL, email, API token and
+project keys, stored encrypted; leave the email blank for a Data Center
+personal access token), it also reads up to 10 tickets from those projects
+whose keys appear in the branch, PR or pasted criteria: summary, description
+and any "Acceptance criteria" field. Other `ABC-123` shapes (`UTF-8`) are ignored.
+Without a connection the keys are only noted. Plan lists
+each criterion as tested, not tested, not in the diff, or can't be tested in
+the browser, and plans the criteria first. The run page shows the table and
+warns about criteria the diff doesn't implement. Pausing before Plan lets you
+edit the requirements first.
+
 A smoke run replays an environment's suite (Prepare → Run → Save) with no
 Claude cost; Repair only runs when started from the run page. Every run starts
 by hand.

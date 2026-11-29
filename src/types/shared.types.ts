@@ -35,6 +35,47 @@ export interface TreeEnvironment {
   parent?: string;
 }
 
+export type CriterionStatus = "tested" | "untested" | "not_in_diff" | "untestable";
+
+export interface CriterionCoverage {
+  criterion: string;
+  status: CriterionStatus;
+  caseIds: string[];
+  note: string;
+}
+
+export interface PullRequestInfo {
+  number: number;
+  title: string;
+  url: string;
+  body: string;
+  headRefName?: string;
+}
+
+export interface JiraConnection {
+  baseUrl: string;
+  email: string;
+  token: string;
+  projects: string[];
+}
+
+export interface JiraIssue {
+  key: string;
+  summary: string;
+  url: string;
+  description: string;
+  acceptanceCriteria: string;
+}
+
+export interface Requirements {
+  text: string;
+  pullRequest: Pick<PullRequestInfo, "number" | "title" | "url"> | null;
+  pasted: boolean;
+  jiraKeys: string[];
+  jiraIssues?: Pick<JiraIssue, "key" | "summary" | "url">[];
+  notes: string[];
+}
+
 export type SuiteState = "runs" | "waiting" | "retired" | "read_only";
 
 export interface SuiteCaseState {

@@ -2,8 +2,8 @@ import { caseStatusEnum } from "@/db/schema";
 import type { ZodType } from "zod";
 import { testPlanSchema } from "@/lib/plan-schema";
 import type { CaseDraft, CommitOption, DiffLine, EditedCase, NavBranch, NavLocation, NavRun, ProjectRun, RefSuggestion, RunCostSample, RunDraft, RunEstimate, RunGroup, StepCosts, StepState, SuiteCaseOption } from "@/types/dashboard.types";
-import type { PlanParseResult, PlaywrightReport, ReportSuite, ReportedTest, TestPlan } from "@/types/runner.types";
-import type { AppConfig, CaseCounts, ClaudeCall, ClaudeStep, Depth, EnvironmentConfig, GateStep, LoginNames, ModelChoice, Run, RunScope, RunStatus, Scenario, StepModels, SuiteCase, SuiteCaseState, SuiteSelection, SuiteState, SuiteTest, TestCase, TreeEnvironment } from "@/types/shared.types";
+import type { CriterionAnswer, PlanParseOptions, PlanParseResult, PlaywrightReport, ReportSuite, ReportedTest, TestPlan } from "@/types/runner.types";
+import type { AppConfig, CaseCounts, ClaudeCall, ClaudeStep, EnvironmentConfig, GateStep, LoginNames, ModelChoice, Run, RunScope, RunStatus, Scenario, StepModels, CriterionStatus, JiraConnection, JiraIssue, PullRequestInfo, SuiteCase, SuiteCaseState, SuiteSelection, SuiteState, SuiteTest, TestCase, TreeEnvironment } from "@/types/shared.types";
 
 export const runSteps = ["preparing", "planning", "writing", "running", "repairing", "saving"] as const satisfies RunStatus[];
 export const smokeSteps = ["preparing", "running", "repairing", "saving"] as const satisfies RunStatus[];
@@ -94,7 +94,7 @@ export function draftToCase(draft: CaseDraft): EditedCase {
 }
 
 const gatePrompts: Record<GateStep, string> = {
-  planning: "Prepare finished. Check the env and the diff, then continue to have Claude plan test cases.",
+  planning: "Prepare finished. Check the env, the diff and the requirements below (edit or paste acceptance criteria), then continue to have Claude plan test cases.",
   writing: "Review the planned cases below. Edit, delete or add cases, then save and continue to write the tests.",
   running: "The tests are written. Look over the specs, then continue to run them.",
   repairing: "The tests ran. Check the failures, then continue to have Claude triage and repair them.",
@@ -435,7 +435,77 @@ export function environmentSecretNames(config: AppConfig, env: EnvironmentConfig
 }
 
 export function secretEnvNames(config: AppConfig) {
-  return [...new Set(config.environments.flatMap((env) => environmentSecretNames(config, env)))];
+  return [...new Set([...config.environments.flatMap((env) => environmentSecretNames(config, env)), ...Object.values(jiraSecretNames(config.slug))])];
+}
+
+export function jiraSecretNames(slug: string) {
+  return { baseUrl: envName(slug, "jira_url"), email: envName(slug, "jira_email"), token: envName(slug, "jira_token"), projects: envName(slug, "jira_projects") }
+}
+
+export function jiraConnection(slug: string, secrets: Record<string, string | undefined>): JiraConnection | null {
+  const names = jiraSecretNames(slug);
+  const baseUrl = secrets[names.baseUrl];
+  const token = secrets[names.token];
+  return baseUrl && token ? { baseUrl, email: secrets[names.email] ?? "", token, projects: parseJiraProjects(secrets[names.projects] ?? "") ?? [] } : null;
+}
+
+export function parseJiraProjects(value: string) {
+  const keys = [...new Set(value.toUpperCase().split(/[\s,]+/).filter(Boolean))];
+  return keys.every((key) => /^[A-Z][A-Z0-9_]+$/.test(key)) ? keys : null;
+}
+
+export function inJiraProjects(keys: string[], projects: string[]) {
+  return projects.length === 0 ? keys : keys.filter((key) => projects.includes(key.slice(0, key.lastIndexOf("-"))));
+}
+
+export function normalizeJiraUrl(value: string) {
+  const trimmed = value.trim().replace(/\/+$/, "");
+  if (!trimmed) return "";
+  const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  return URL.canParse(withScheme) ? new URL(withScheme).origin : null;
+}
+
+function adfText(node: unknown): string {
+  if (!node || typeof node !== "object") return "";
+  const { type, text, content } = node as { type?: string; text?: string; content?: unknown[] };
+  if (type === "text") return text ?? "";
+  if (type === "hardBreak") return "\n";
+  const inner = (content ?? []).map(adfText);
+  if (type === "listItem") return `- ${inner.join("").trim()}\n`;
+  if (type === "paragraph" || type === "heading") return `${inner.join("")}\n`;
+  if (type === "bulletList" || type === "orderedList") return `${inner.join("")}\n`;
+  return inner.join(type === "doc" ? "\n" : "");
+}
+
+function criteriaHeading(line: string) {
+  const plain = line.replace(/^\s*(?:h[1-6]\.|#{1,6})\s*/i, "").replace(/\*/g, "").trim();
+  return plain.match(/^acceptance criteria\s*(?::\s*(.*))?$/i);
+}
+
+function sectionHeading(line: string) {
+  return /^\s*h[1-6]\.\s+\S/i.test(line) || /^\s*\*[^*\s][^*]*\*\s*:?\s*$/.test(line) || /^[A-Z][A-Za-z /]{2,40}:\s*$/.test(line);
+}
+
+export function splitDescriptionCriteria(description: string) {
+  const lines = description.split("\n");
+  const start = lines.findIndex((line) => criteriaHeading(line));
+  if (start === -1) return { description, criteria: "" };
+  const after = lines.findIndex((line, i) => i > start && sectionHeading(line));
+  const end = after === -1 ? lines.length : after;
+  const inline = criteriaHeading(lines[start])?.[1]?.trim() ?? "";
+  return {
+    description: [...lines.slice(0, start), ...lines.slice(end)].join("\n").replace(/\n{3,}/g, "\n\n").trim(),
+    criteria: [inline, ...lines.slice(start + 1, end)].join("\n").trim()
+  }
+}
+
+export function jiraFieldText(value: unknown): string {
+  if (value === null || value === undefined) return "";
+  if (typeof value === "string") return value.trim();
+  if (Array.isArray(value)) return value.map(jiraFieldText).filter(Boolean).join("\n");
+  if (typeof value === "object" && "type" in value) return adfText(value).replace(/\n{3,}/g, "\n\n").trim();
+  if (typeof value === "object" && "value" in value) return jiraFieldText((value as { value: unknown }).value);
+  return "";
 }
 
 export function bypassSecretEnvName(slug: string, branch: string) {
@@ -598,7 +668,7 @@ export function truncate(text: string, maxChars: number) {
   return text.length <= maxChars ? { text, truncated: false } : { text: text.slice(0, maxChars), truncated: true }
 }
 
-export function parsePlan(answer: string, roles: string[], depth: Depth, readOnly: boolean, suiteRoles: Map<string, string> = new Map()): PlanParseResult {
+export function parsePlan(answer: string, { roles, depth, readOnly, suiteRoles = new Map(), needsCriteria = false }: PlanParseOptions): PlanParseResult {
   let json: unknown;
   try {
     json = extractJson(answer);
@@ -615,10 +685,66 @@ export function parsePlan(answer: string, roles: string[], depth: Depth, readOnl
   const suiteError = checkSuiteKeys(parsed.data.cases, suiteRoles);
   if (suiteError) return { ok: false, error: suiteError }
 
+  const criteriaError = checkCriteria(parsed.data.criteria, parsed.data.cases.length, needsCriteria);
+  if (criteriaError) return { ok: false, error: criteriaError }
+
   const byDepth = depth === "base" ? parsed.data.cases.filter((testCase) => testCase.kind === "base") : parsed.data.cases;
   const cases = readOnly ? byDepth.filter((testCase) => !testCase.mutates) : byDepth;
   if (cases.length === 0) return { ok: false, error: readOnly ? "The plan has no read-only cases; this environment can't run tests that change data" : "The plan has no usable cases" }
-  return { ok: true, plan: { cases }, droppedEdgeCases: parsed.data.cases.length - byDepth.length, droppedMutating: byDepth.length - cases.length }
+  const kept = cases.map((testCase) => parsed.data.cases.indexOf(testCase) + 1);
+  return { ok: true, plan: { cases, criteria: keepCriteriaCases(parsed.data.criteria, kept) }, droppedEdgeCases: parsed.data.cases.length - byDepth.length, droppedMutating: byDepth.length - cases.length }
+}
+
+function checkCriteria(criteria: CriterionAnswer[], caseCount: number, needed: boolean) {
+  if (needed && criteria.length === 0) return `"criteria" is empty; list each acceptance criterion from the requirements with its status`;
+  const outOfRange = criteria.find((criterion) => criterion.cases.some((number) => number > caseCount));
+  if (outOfRange) return `"${outOfRange.criterion}" points at case numbers past the ${caseCount} planned; number cases from 1 in the order of "cases"`;
+  const missingCases = criteria.find((criterion) => criterion.status === "tested" && criterion.cases.length === 0);
+  return missingCases ? `"${missingCases.criterion}" is "tested" but lists no cases; list the cases that check it, or use "untested"` : null;
+}
+
+export function keepCriteriaCases(criteria: CriterionAnswer[], kept: number[]): CriterionAnswer[] {
+  return criteria.map((criterion) => {
+    const cases = criterion.cases.flatMap((number) => {
+      const position = kept.indexOf(number);
+      return position === -1 ? [] : [position + 1];
+    });
+    const lost = criterion.status === "tested" && cases.length === 0;
+    return { ...criterion, cases, status: lost ? "untested" : criterion.status, note: lost ? "Its planned case was dropped by the depth, read-only rule or test cap." : criterion.note }
+  });
+}
+
+const criterionStatusLabels: Record<CriterionStatus, string> = {
+  tested: "Tested",
+  untested: "Not tested",
+  not_in_diff: "Not in the diff",
+  untestable: "Can't test in the browser"
+}
+
+export function criterionStatusLabel(status: CriterionStatus) {
+  return criterionStatusLabels[status];
+}
+
+export function criterionSummary(statuses: CriterionStatus[]) {
+  return (Object.keys(criterionStatusLabels) as CriterionStatus[]).flatMap((status) => {
+    const total = statuses.filter((candidate) => candidate === status).length;
+    return total > 0 ? [`${total} ${criterionStatusLabels[status].toLowerCase()}`] : [];
+  }).join(", ");
+}
+
+export function jiraKeys(text: string) {
+  return [...new Set(text.match(/\b[A-Z][A-Z0-9]+-\d+\b/g) ?? [])];
+}
+
+const maxRequirementChars = 20_000;
+
+export function buildRequirementsText(pullRequest: PullRequestInfo | null, pasted: string | null, issues: JiraIssue[] = []) {
+  const sections = [
+    ...issues.map((issue) => [`## Jira ${issue.key}: ${issue.summary}`, issue.description || "(no description)", issue.acceptanceCriteria ? `### Acceptance criteria\n\n${issue.acceptanceCriteria}` : null].filter(Boolean).join("\n\n")),
+    pullRequest ? `## PR #${pullRequest.number}: ${pullRequest.title}\n\n${pullRequest.body.trim() || "(no description)"}` : null,
+    pasted?.trim() ? `## Acceptance criteria\n\n${pasted.trim()}` : null
+  ].filter(Boolean);
+  return truncate(sections.join("\n\n"), maxRequirementChars).text;
 }
 
 function checkSuiteKeys(cases: TestPlan["cases"], suiteRoles: Map<string, string>) {

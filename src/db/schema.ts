@@ -1,6 +1,6 @@
 import { boolean, doublePrecision, integer, jsonb, pgEnum, pgTable, text, timestamp, unique, uuid, type AnyPgColumn } from "drizzle-orm/pg-core";
 import type { TestPlan } from "@/types/runner.types";
-import type { GateStep, StepModels } from "@/types/shared.types";
+import type { CriterionCoverage, GateStep, Requirements, StepModels } from "@/types/shared.types";
 
 export const scenarioEnum = pgEnum("scenario", ["codebase", "feature", "smoke"]);
 export const depthEnum = pgEnum("depth", ["base", "base_edge"]);
@@ -52,6 +52,9 @@ export const runs = pgTable("runs", {
   deployedCommitEnd: text("deployed_commit_end"),
   envChanged: boolean("env_changed").notNull().default(false),
   plan: jsonb("plan").$type<TestPlan>(),
+  criteriaInput: text("criteria_input"),
+  requirements: jsonb("requirements").$type<Requirements>(),
+  criteria: jsonb("criteria").$type<CriterionCoverage[]>(),
   createdAt: createdAt(),
   startedAt: timestamp("started_at", { withTimezone: true }),
   finishedAt: timestamp("finished_at", { withTimezone: true })

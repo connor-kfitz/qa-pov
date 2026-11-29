@@ -9,17 +9,18 @@ import { CaseSummary } from "@/components/case-summary";
 import { ContinueRunForm } from "@/components/continue-run-form";
 import { PageHeader, Section, Skeleton, panelClass } from "@/components/page-header";
 import { PlanEditor } from "@/components/plan-editor";
+import { RequirementsEditor } from "@/components/requirements-editor";
 import { RetryRunForm } from "@/components/retry-run-form";
 import { RunSteps } from "@/components/run-steps";
 import { CaseStatusBadge, RunStatusBadge, VerdictBadge } from "@/components/status-badge";
 import { AddPassedForm, RepairSmokeForm } from "@/components/suite-forms";
-import { canRepairSmoke, costByStep, countByStatus, deployedCommitLabel, depthLabel, failedStep, findEnvironment, formatCost, formatDateTime, formatDuration, gatePrompt, gatesLabel, isActive, maxTestsLabel, pausedGate, pluralize, retrySteps, runDuration, scenarioDetail, stepModelsLabel, scenarioTitle, shortId, shortSha, stepLabel, stripStepPrefix, suiteCaseOptions, totalCost } from "@/lib/helpers";
+import { canRepairSmoke, costByStep, criterionStatusLabel, countByStatus, deployedCommitLabel, depthLabel, failedStep, findEnvironment, formatCost, formatDateTime, formatDuration, gatePrompt, gatesLabel, isActive, maxTestsLabel, pausedGate, pluralize, retrySteps, runDuration, scenarioDetail, stepModelsLabel, scenarioTitle, shortId, shortSha, stepLabel, stripStepPrefix, suiteCaseOptions, totalCost } from "@/lib/helpers";
 import { loadAppConfig } from "@/lib/app-config";
 import { readRunLog } from "@/lib/run-files";
 import { getActiveRun, getRun, listCases, listClaudeCalls } from "@/lib/runs";
 import { loadSuite } from "@/lib/suite";
 import type { SuiteCaseOption } from "@/types/dashboard.types";
-import type { App, ClaudeCall, Run, TestCase } from "@/types/shared.types";
+import type { App, ClaudeCall, CriterionStatus, Run, TestCase } from "@/types/shared.types";
 
 export default function RunPage({ params }: PageProps<"/projects/[slug]/runs/[id]">) {
   return (
@@ -117,6 +118,14 @@ async function RunDetail({ params }: { params: Promise<{ slug: string; id: strin
         </Fact>
       </dl>
 
+      {run.scenario === "feature" && (run.requirements || pausedGate(run) === "planning") && <RequirementsSection run={run}/>}
+
+      {run.criteria && run.criteria.length > 0 && (
+        <Section title={`Acceptance criteria (${run.criteria.length})`}>
+          <CriteriaTable run={run} slug={app.slug} cases={cases}/>
+        </Section>
+      )}
+
       <Section title={`Test cases (${cases.length})`} aside={canAddPassed && <AddPassedForm runId={run.id}/>}>
         {roles ? <PlanEditor key={cases.map((testCase) => testCase.id).join()} runId={run.id} cases={cases} roles={roles} readOnly={readOnly} suiteCases={suiteCases}/> : <CasesTable run={run} slug={app.slug} cases={cases} inSuite={inSuite} suiteCases={suiteCases}/>}
       </Section>
@@ -149,6 +158,7 @@ function RunAlerts({ run, activeRun, keptCases, cases }: { run: Run; activeRun: 
   const retryFrom = retrySteps(run);
   const retry = retryFrom.length > 0 && <RetryRunForm runId={run.id} steps={retryFrom}/>;
   const gate = pausedGate(run);
+  const notInDiff = (run.criteria ?? []).filter((criterion) => criterion.status === "not_in_diff");
 
   return (
     <>
@@ -180,6 +190,11 @@ function RunAlerts({ run, activeRun, keptCases, cases }: { run: Run; activeRun: 
       {canRepairSmoke(run, cases) && (
         <Alert tone="warning" title="Some suite tests failed" action={<RepairSmokeForm runId={run.id}/>}>
           Open a failed test to see why. If the test is wrong, have Claude repair it, then save the fix as a new version. If the behaviour is gone on purpose, retire the test from its page.
+        </Alert>
+      )}
+      {notInDiff.length > 0 && (
+        <Alert tone="warning" title={`${notInDiff.length} acceptance ${notInDiff.length === 1 ? "criterion" : "criteria"} not in the diff`}>
+          Plan found nothing in the change that implements {notInDiff.length === 1 ? "this" : "these"}: {notInDiff.map((criterion) => `“${criterion.criterion}”`).join(", ")}. The work may be missing, or the requirements may be out of date.
         </Alert>
       )}
       {run.envChanged && (
@@ -242,6 +257,101 @@ function CasesTable({ run, slug, cases, inSuite, suiteCases }: { run: Run; slug:
               <td className="px-4 py-3 text-right align-top text-muted tabular-nums">{testCase.durationMs !== null ? formatDuration(testCase.durationMs) : "—"}</td>
             </tr>
           ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function RequirementsSection({ run }: { run: Run }) {
+  const requirements = run.requirements;
+  const editing = pausedGate(run) === "planning";
+  const sources = [
+    ...(requirements?.jiraIssues ?? []).map((issue) => (
+      <a key={issue.key} href={issue.url} target="_blank" rel="noreferrer" className="underline underline-offset-2">
+        {issue.key} “{issue.summary}”
+      </a>
+    )),
+    requirements?.pullRequest && (
+      <a key="pr" href={requirements.pullRequest.url} target="_blank" rel="noreferrer" className="underline underline-offset-2">
+        PR #{requirements.pullRequest.number} “{requirements.pullRequest.title}”
+      </a>
+    ),
+    requirements?.pasted && <span key="pasted">pasted criteria</span>
+  ].filter(Boolean);
+
+  return (
+    <Section title="Requirements">
+      <div className={`${panelClass} flex flex-col gap-3 p-4 text-sm`}>
+        <p className="text-muted">
+          {sources.length > 0 ? <>From {sources.reduce<ReactNode[]>((parts, source, i) => (i === 0 ? [source] : [...parts, " and ", source]), [])}.</> : "No Jira ticket, pull request or pasted criteria."} Plan checks each criterion against the diff and tests them first.
+        </p>
+        {requirements?.notes.map((note) => (
+          <p key={note} className="text-xs text-amber-800 dark:text-amber-300">
+            {note}
+          </p>
+        ))}
+        {editing ? (
+          <RequirementsEditor runId={run.id} text={requirements?.text ?? ""}/>
+        ) : requirements?.text ? (
+          <details className="group">
+            <summary className="cursor-pointer text-xs text-muted select-none hover:text-foreground">
+              <span className="group-open:hidden">Show what Plan read</span>
+              <span className="hidden group-open:inline">Hide</span>
+            </summary>
+            <pre className="mt-2 max-h-96 overflow-auto rounded-md border bg-background p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap">{requirements.text}</pre>
+          </details>
+        ) : null}
+      </div>
+    </Section>
+  );
+}
+
+const criterionClasses: Record<CriterionStatus, string> = {
+  tested: "text-emerald-700 dark:text-emerald-400",
+  untested: "text-amber-800 dark:text-amber-300",
+  not_in_diff: "text-red-700 dark:text-red-300",
+  untestable: "text-muted"
+}
+
+function CriteriaTable({ run, slug, cases }: { run: Run; slug: string; cases: TestCase[] }) {
+  return (
+    <div className="overflow-x-auto rounded-lg border">
+      <table className="w-full min-w-[640px] text-left text-sm">
+        <thead className="border-b bg-panel text-xs text-muted">
+          <tr>
+            <th className="px-4 py-2.5 font-medium">Criterion</th>
+            <th className="px-4 py-2.5 font-medium">Status</th>
+            <th className="px-4 py-2.5 font-medium">Tests</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y">
+          {(run.criteria ?? []).map((criterion, i) => {
+            const linked = criterion.caseIds.flatMap((id) => cases.filter((testCase) => testCase.id === id));
+            return (
+              <tr key={i}>
+                <td className="px-4 py-3 align-top">
+                  {criterion.criterion}
+                  {criterion.note && <p className="text-xs text-muted">{criterion.note}</p>}
+                </td>
+                <td className={`px-4 py-3 align-top text-xs whitespace-nowrap ${criterionClasses[criterion.status]}`}>{criterionStatusLabel(criterion.status)}</td>
+                <td className="px-4 py-3 align-top">
+                  {linked.length > 0 ? (
+                    <div className="flex flex-col items-start gap-1.5">
+                      {linked.map((testCase) => (
+                        <Link key={testCase.id} href={`/projects/${slug}/runs/${run.id}/tests/${testCase.id}`} className="flex items-center gap-2 hover:underline">
+                          <CaseStatusBadge status={testCase.status}/>
+                          <span className="text-xs">{testCase.title}</span>
+                        </Link>
+                      ))}
+                    </div>
+                  ) : (
+                    <span className="text-subtle">{criterion.caseIds.length > 0 ? "Case removed" : "—"}</span>
+                  )}
+                </td>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     </div>
