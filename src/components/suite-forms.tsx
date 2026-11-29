@@ -2,11 +2,11 @@
 
 import Link from "next/link";
 
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
 import { addPassedToSuite, addToSuite, repairSmokeRun, restoreTest, retireTest } from "@/app/actions";
 import { FormError, Select, inputClass } from "@/components/form";
 import { buttonClass, secondaryButtonClass } from "@/components/page-header";
-import { shortSha } from "@/lib/helpers";
+import { shortSha, suiteCaseOptionLabel } from "@/lib/helpers";
 import type { FormState, SuitePanelData } from "@/types/dashboard.types";
 
 export function AddPassedForm({ runId }: { runId: string }) {
@@ -40,6 +40,12 @@ export function RepairSmokeForm({ runId }: { runId: string }) {
 }
 
 export function SuitePanel({ data, slug }: { data: SuitePanelData; slug: string }) {
+  const caseLink = (number: number, key: string) => (
+    <Link href={`/projects/${slug}/suite/${number}`} className="font-mono text-foreground underline underline-offset-2">
+      {key}
+    </Link>
+  );
+
   return (
     <div className="flex flex-col gap-4 rounded-lg border bg-panel px-4 py-3 text-sm">
       <div className="flex items-center justify-between gap-3">
@@ -48,16 +54,20 @@ export function SuitePanel({ data, slug }: { data: SuitePanelData; slug: string 
           Open the suite
         </Link>
       </div>
-      {data.replaces && <LinkedSuiteTest data={data}/>}
       {data.inSuite ? (
         <p className="text-muted">
-          In the suite from commit <span className="font-mono">{shortSha(data.inSuite.sourceCommit)}</span>
-          {data.inSuite.supersedesId ? " as a new version of an earlier test" : ""}. It runs on every environment that has merged that commit.
+          Saved as {caseLink(data.inSuite.number, data.inSuite.key)} v{data.inSuite.version} from commit <span className="font-mono">{shortSha(data.inSuite.sourceCommit)}</span>. It runs on every environment that has merged that commit.
         </p>
-      ) : data.replaces && !data.repaired ? null : data.passed ? (
-        <AddToSuiteForm data={data}/>
       ) : (
-        <p className="text-muted">Only passed tests can go into the suite.</p>
+        <>
+          {data.linked && (
+            <p className="text-muted">
+              {data.replay ? "This case replays" : "Plan matched this case to"} {caseLink(data.linked.number, data.linked.key)}, “{data.linked.title}”.
+            </p>
+          )}
+          {data.replay && data.linked && <SuiteCaseRetireForm suiteCaseId={data.linked.id} retiredAtCommit={data.linked.retiredAtCommit} defaultCommit={data.headCommit}/>}
+          {data.replay && !data.repaired ? null : data.passed ? <AddToSuiteForm data={data}/> : <p className="text-muted">Only passed tests can go into the suite.</p>}
+        </>
       )}
     </div>
   );
@@ -65,7 +75,9 @@ export function SuitePanel({ data, slug }: { data: SuitePanelData; slug: string 
 
 function AddToSuiteForm({ data }: { data: SuitePanelData }) {
   const [state, formAction, pending] = useActionState<FormState, FormData>(addToSuite, {});
-  const defaultReplaces = data.replaces?.id ?? "";
+  const [target, setTarget] = useState(data.linked?.id ?? "");
+  const options = data.linked && !data.candidates.some((option) => option.id === data.linked?.id) ? [data.linked, ...data.candidates] : data.candidates;
+  const targetKey = options.find((option) => option.id === target)?.key;
 
   return (
     <form action={formAction} className="flex flex-col gap-3">
@@ -73,15 +85,14 @@ function AddToSuiteForm({ data }: { data: SuitePanelData }) {
       <p className="text-muted">The test joins the suite at this run&apos;s commit{data.headCommit ? <> (<span className="font-mono">{shortSha(data.headCommit)}</span>)</> : ""}. Environments get it when they merge that commit.</p>
       <div className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
         <div className="flex flex-col gap-1.5">
-          <label htmlFor="supersedesId" className="text-xs font-medium">
-            Replaces
+          <label htmlFor="suiteCaseId" className="text-xs font-medium">
+            Suite case
           </label>
-          <Select id="supersedesId" name="supersedesId" defaultValue={defaultReplaces}>
-            <option value="">Nothing: a new test</option>
-            {data.replaces && !data.candidates.some((test) => test.id === data.replaces?.id) && <option value={data.replaces.id}>{data.replaces.title}</option>}
-            {data.candidates.map((test) => (
-              <option key={test.id} value={test.id}>
-                {test.title}
+          <Select id="suiteCaseId" name="suiteCaseId" value={target} onChange={(event) => setTarget(event.target.value)}>
+            <option value="">New case</option>
+            {options.map((option) => (
+              <option key={option.id} value={option.id}>
+                {suiteCaseOptionLabel(option)}
               </option>
             ))}
           </Select>
@@ -93,7 +104,7 @@ function AddToSuiteForm({ data }: { data: SuitePanelData }) {
       </div>
       <div>
         <button type="submit" disabled={pending} className={`${buttonClass} py-1.5`}>
-          {pending ? "Adding…" : defaultReplaces ? "Save as new version" : "Add to suite"}
+          {pending ? "Adding…" : targetKey ? `Save as a new version of ${targetKey}` : "Add to suite"}
         </button>
       </div>
       <FormError message={state.error}/>
@@ -101,17 +112,16 @@ function AddToSuiteForm({ data }: { data: SuitePanelData }) {
   );
 }
 
-function LinkedSuiteTest({ data }: { data: SuitePanelData }) {
+export function SuiteCaseRetireForm({ suiteCaseId, retiredAtCommit, defaultCommit }: { suiteCaseId: string; retiredAtCommit: string | null; defaultCommit: string | null }) {
   const [retireState, retireAction, retiring] = useActionState<FormState, FormData>(retireTest, {});
   const [restoreState, restoreAction, restoring] = useActionState<FormState, FormData>(restoreTest, {});
-  const test = data.replaces!;
 
-  if (test.retiredAtCommit) {
+  if (retiredAtCommit) {
     return (
       <form action={restoreAction} className="flex flex-col gap-2">
-        <input type="hidden" name="suiteTestId" value={test.id}/>
+        <input type="hidden" name="suiteCaseId" value={suiteCaseId}/>
         <p className="text-muted">
-          This suite test is retired at commit <span className="font-mono">{shortSha(test.retiredAtCommit)}</span>. Environments that have merged that commit skip it.
+          This suite case is retired at commit <span className="font-mono">{shortSha(retiredAtCommit)}</span>. Environments that have merged that commit skip it.
         </p>
         <div>
           <button type="submit" disabled={restoring} className={`${secondaryButtonClass} py-1.5`}>
@@ -125,14 +135,14 @@ function LinkedSuiteTest({ data }: { data: SuitePanelData }) {
 
   return (
     <form action={retireAction} className="flex flex-col gap-2">
-      <input type="hidden" name="suiteTestId" value={test.id}/>
-      <p className="text-muted">This case replays a suite test. If the behaviour it checks is gone on purpose, retire it at the commit where it stopped.</p>
+      <input type="hidden" name="suiteCaseId" value={suiteCaseId}/>
+      <p className="text-muted">If the behaviour this case checks is gone on purpose, retire it at the commit where it stopped.</p>
       <div className="flex flex-wrap items-end gap-2">
         <div className="flex flex-col gap-1.5">
           <label htmlFor="retire-commit" className="text-xs font-medium">
             Retire at commit
           </label>
-          <input id="retire-commit" name="commit" defaultValue={data.headCommit ?? ""} className={`${inputClass} w-48 font-mono`}/>
+          <input id="retire-commit" name="commit" defaultValue={defaultCommit ?? ""} className={`${inputClass} w-48 font-mono`}/>
         </div>
         <button type="submit" disabled={retiring} className={`${secondaryButtonClass} py-2`}>
           {retiring ? "Retiring…" : "Retire"}

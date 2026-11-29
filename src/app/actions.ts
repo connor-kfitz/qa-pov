@@ -15,8 +15,8 @@ import { addEnvironment, buildAppConfig, environmentSecretUpdates, parseNewEnvir
 import { launchNextQueuedRun, markRunCancelled, requeueRun } from "@/lib/run-queue";
 import { getRun, updatePlannedCases } from "@/lib/runs";
 import { getSecrets, pruneSecrets, saveSecrets } from "@/lib/secrets";
-import { addCaseToSuite, addPassedCases, getSuiteTest, restoreSuiteTest, retireSuiteTest } from "@/lib/suite";
-import type { EnvironmentCandidate, FormState, ParentGuess, ProjectInput, RepoBranches, TestLoginRequest } from "@/types/dashboard.types";
+import { addCaseToSuite, addPassedCases, getSuiteCase, getSuiteOptions, restoreSuiteCase, retireSuiteCase } from "@/lib/suite";
+import type { EnvironmentCandidate, FormState, ParentGuess, ProjectInput, RepoBranches, SuiteCaseOption, TestLoginRequest } from "@/types/dashboard.types";
 import type { AppConfig, LoginCheckResult, StepModels } from "@/types/shared.types";
 
 const modelField = z.enum(["default", ...modelChoices], "Pick a model for each step.").default("default");
@@ -253,6 +253,8 @@ export async function saveCasePlan(_prev: FormState, formData: FormData): Promis
   const env = findEnvironment(config, found.run.environment);
   const mutating = cases.data.findIndex((testCase) => testCase.mutates);
   if (env?.readOnly && mutating !== -1) return { error: `${env.branch} is read-only, so case ${mutating + 1} can't change data. Untick "Changes data" or delete it.` };
+  const suiteError = checkSuiteLinks(cases.data.map((testCase) => testCase.suiteCaseId), await getSuiteOptions(found.app.id));
+  if (suiteError) return { error: suiteError };
 
   const failed = await updatePlannedCases(runId, cases.data);
   if (failed) return { error: failed };
@@ -260,6 +262,16 @@ export async function saveCasePlan(_prev: FormState, formData: FormData): Promis
 
   revalidatePath(`/projects/${found.app.slug}/runs/${runId}`);
   return {}
+}
+
+function checkSuiteLinks(links: (string | null)[], options: SuiteCaseOption[]) {
+  for (const [i, link] of links.entries()) {
+    if (!link) continue;
+    const option = options.find((candidate) => candidate.id === link);
+    if (!option) return `Case ${i + 1} points at a suite case that no longer exists. Pick another or "New case".`;
+    if (links.indexOf(link) !== i) return `Cases ${links.indexOf(link) + 1} and ${i + 1} both update ${option.key}. Each suite case gets at most one.`;
+  }
+  return null;
 }
 
 export async function cancelRun(_prev: FormState, formData: FormData): Promise<FormState> {
@@ -368,7 +380,7 @@ async function storeLogins(config: AppConfig, input: ProjectInput, appId: string
 
 const addToSuiteSchema = z.object({
   caseId: z.uuid(),
-  supersedesId: z.union([z.literal(""), z.uuid()]).default(""),
+  suiteCaseId: z.union([z.literal(""), z.uuid()]).default(""),
   mutates: z.literal("on").optional()
 });
 
@@ -376,7 +388,7 @@ export async function addToSuite(_prev: FormState, formData: FormData): Promise<
   const parsed = addToSuiteSchema.safeParse(Object.fromEntries(formData));
   if (!parsed.success) return { error: "Couldn't read the form." };
 
-  const failure = await addCaseToSuite(parsed.data.caseId, parsed.data.supersedesId || null, parsed.data.mutates === "on");
+  const failure = await addCaseToSuite(parsed.data.caseId, parsed.data.suiteCaseId || null, parsed.data.mutates === "on");
   if (failure) return { error: failure };
   revalidatePath("/", "layout");
   return {}
@@ -392,7 +404,7 @@ export async function addPassedToSuite(_prev: FormState, formData: FormData): Pr
 }
 
 const retireSchema = z.object({
-  suiteTestId: z.uuid(),
+  suiteCaseId: z.uuid(),
   commit: z.string().trim().min(1, "Give the commit where the behaviour stops.")
 });
 
@@ -400,23 +412,23 @@ export async function retireTest(_prev: FormState, formData: FormData): Promise<
   const parsed = retireSchema.safeParse(Object.fromEntries(formData));
   if (!parsed.success) return { error: parsed.error.issues[0].message };
 
-  const found = await getSuiteTest(parsed.data.suiteTestId);
-  if (!found) return { error: "This suite test no longer exists." };
+  const found = await getSuiteCase(parsed.data.suiteCaseId);
+  if (!found) return { error: "This suite case no longer exists." };
   const config = await loadAppConfig(found.app.slug);
-  const failure = await retireSuiteTest(found.test, config.repoPath, parsed.data.commit);
+  const failure = await retireSuiteCase(found.suiteCase.id, config.repoPath, parsed.data.commit);
   if (failure) return { error: failure };
   revalidatePath("/", "layout");
   return {}
 }
 
 const restoreSchema = z.object({
-  suiteTestId: z.uuid()
+  suiteCaseId: z.uuid()
 });
 
 export async function restoreTest(_prev: FormState, formData: FormData): Promise<FormState> {
   const parsed = restoreSchema.safeParse(Object.fromEntries(formData));
-  if (!parsed.success) return { error: "Pick a suite test." };
-  await restoreSuiteTest(parsed.data.suiteTestId);
+  if (!parsed.success) return { error: "Pick a suite case." };
+  await restoreSuiteCase(parsed.data.suiteCaseId);
   revalidatePath("/", "layout");
   return {}
 }

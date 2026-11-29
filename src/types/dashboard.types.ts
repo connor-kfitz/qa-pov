@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import type { z } from "zod";
 import type { editedCaseSchema } from "@/lib/plan-schema";
 import type { newEnvironmentSchema, projectInputSchema } from "@/lib/project-input";
-import type { App, AppConfig, ClaudeStep, Depth, GateStep, Run, RunStatus, Scenario, StepModels, SuiteState, SuiteTest, TestCase } from "@/types/shared.types";
+import type { App, AppConfig, ClaudeStep, Depth, GateStep, Run, RunStatus, Scenario, StepModels, SuiteCase, SuiteCaseState, SuiteTest, TestCase } from "@/types/shared.types";
 
 export interface FormState {
   error?: string;
@@ -28,13 +28,44 @@ export interface Project {
 
 export interface SuiteEnvironmentColumn extends EnvironmentSummary {
   head: string | null;
-  states: Record<string, SuiteState>;
+  states: Record<string, SuiteCaseState>;
   runs: number;
 }
 
+export interface SuiteCaseOption {
+  id: string;
+  number: number;
+  key: string;
+  title: string;
+  role: string;
+  retiredAtCommit: string | null;
+}
+
+export interface SuiteCaseResult {
+  testCase: TestCase;
+  run: Run;
+  version: number | null;
+}
+
+export interface SuiteCaseSummary {
+  suiteCase: SuiteCase;
+  key: string;
+  latest: SuiteTest;
+  versionCount: number;
+  lastResult: SuiteCaseResult | null;
+}
+
 export interface SuiteOverview {
-  tests: SuiteTest[];
+  cases: SuiteCaseSummary[];
   environments: SuiteEnvironmentColumn[];
+}
+
+export interface SuiteCaseDetail {
+  suiteCase: SuiteCase;
+  key: string;
+  versions: SuiteTest[];
+  results: SuiteCaseResult[];
+  environments: { branch: string; head: string | null; state: SuiteCaseState }[];
 }
 
 export interface SuitePanelData {
@@ -42,9 +73,10 @@ export interface SuitePanelData {
   runId: string;
   passed: boolean;
   mutates: boolean;
-  inSuite: SuiteTest | null;
-  replaces: SuiteTest | null;
-  candidates: SuiteTest[];
+  replay: boolean;
+  inSuite: { key: string; number: number; version: number; sourceCommit: string } | null;
+  linked: SuiteCaseOption | null;
+  candidates: SuiteCaseOption[];
   headCommit: string | null;
   repaired: boolean;
 }
@@ -282,6 +314,7 @@ export interface CaseDraft {
   role: string;
   kind: "base" | "edge";
   mutates: boolean;
+  suiteCaseId: string | null;
   steps: string;
   expected: string;
 }

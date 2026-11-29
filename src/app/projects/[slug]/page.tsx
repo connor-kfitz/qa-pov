@@ -79,8 +79,8 @@ async function ProjectDetail({ params }: { params: Promise<{ slug: string }> }) 
 
       {suite && (
         <div id="suite" className="scroll-mt-6">
-          <Section title={`Suite (${suite.tests.length})`}>
-            <SuiteOverview slug={project.slug} overview={suite}/>
+          <Section title={`Suite (${suite.cases.length})`}>
+            <SuiteOverview slug={project.slug} overview={suite} now={now}/>
           </Section>
         </div>
       )}

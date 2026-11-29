@@ -71,13 +71,24 @@ export const testCases = pgTable("test_cases", {
   notes: text("notes"),
   durationMs: integer("duration_ms"),
   mutates: boolean("mutates").notNull().default(true),
+  suiteCaseId: uuid("suite_case_id").references((): AnyPgColumn => suiteCases.id, { onDelete: "set null" }),
   suiteTestId: uuid("suite_test_id").references((): AnyPgColumn => suiteTests.id, { onDelete: "set null" }),
   createdAt: createdAt()
 });
 
+export const suiteCases = pgTable("suite_cases", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  appId: uuid("app_id").notNull().references(() => apps.id, { onDelete: "cascade" }),
+  number: integer("number").notNull(),
+  retiredAtCommit: text("retired_at_commit"),
+  createdAt: createdAt()
+}, (table) => [unique("suite_cases_app_number").on(table.appId, table.number)]);
+
 export const suiteTests = pgTable("suite_tests", {
   id: uuid("id").primaryKey().defaultRandom(),
   appId: uuid("app_id").notNull().references(() => apps.id, { onDelete: "cascade" }),
+  caseId: uuid("case_id").notNull().references((): AnyPgColumn => suiteCases.id, { onDelete: "cascade" }),
+  version: integer("version").notNull(),
   title: text("title").notNull(),
   role: text("role").notNull(),
   kind: caseKindEnum("kind").notNull(),
@@ -88,10 +99,8 @@ export const suiteTests = pgTable("suite_tests", {
   sourceCommit: text("source_commit").notNull(),
   sourceRunId: uuid("source_run_id").references(() => runs.id, { onDelete: "set null" }),
   sourceCaseId: uuid("source_case_id").references((): AnyPgColumn => testCases.id, { onDelete: "set null" }),
-  supersedesId: uuid("supersedes_id").references((): AnyPgColumn => suiteTests.id, { onDelete: "set null" }),
-  retiredAtCommit: text("retired_at_commit"),
   createdAt: createdAt()
-});
+}, (table) => [unique("suite_tests_case_version").on(table.caseId, table.version)]);
 
 export const claudeCalls = pgTable("claude_calls", {
   id: uuid("id").primaryKey().defaultRandom(),

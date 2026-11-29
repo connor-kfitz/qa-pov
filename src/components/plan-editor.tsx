@@ -4,11 +4,11 @@ import { useActionState, useState } from "react";
 import { saveCasePlan } from "@/app/actions";
 import { Field, FormError, Select, inputClass } from "@/components/form";
 import { buttonClass, secondaryButtonClass } from "@/components/page-header";
-import { caseDrafts, draftToCase, pluralize } from "@/lib/helpers";
-import type { CaseDraft, FormState } from "@/types/dashboard.types";
+import { caseDrafts, draftToCase, pluralize, suiteCaseOptionLabel } from "@/lib/helpers";
+import type { CaseDraft, FormState, SuiteCaseOption } from "@/types/dashboard.types";
 import type { TestCase } from "@/types/shared.types";
 
-export function PlanEditor({ runId, cases, roles, readOnly }: { runId: string; cases: TestCase[]; roles: string[]; readOnly: boolean }) {
+export function PlanEditor({ runId, cases, roles, readOnly, suiteCases }: { runId: string; cases: TestCase[]; roles: string[]; readOnly: boolean; suiteCases: SuiteCaseOption[] }) {
   const [state, formAction, pending] = useActionState<FormState, FormData>(saveCasePlan, {});
   const saved = caseDrafts(cases);
   const [drafts, setDrafts] = useState<CaseDraft[]>(saved);
@@ -19,7 +19,7 @@ export function PlanEditor({ runId, cases, roles, readOnly }: { runId: string; c
   const update = (key: string, patch: Partial<CaseDraft>) => setDrafts(drafts.map((draft) => (draft.key === key ? { ...draft, ...patch } : draft)));
   const remove = (key: string) => setDrafts(drafts.filter((draft) => draft.key !== key));
   const add = () => {
-    setDrafts([...drafts, { key: `new-${nextKey}`, title: "", role: roles[0] ?? "", kind: "base", mutates: !readOnly, steps: "", expected: "" }]);
+    setDrafts([...drafts, { key: `new-${nextKey}`, title: "", role: roles[0] ?? "", kind: "base", mutates: !readOnly, suiteCaseId: null, steps: "", expected: "" }]);
     setNextKey(nextKey + 1);
   }
 
@@ -64,11 +64,26 @@ export function PlanEditor({ runId, cases, roles, readOnly }: { runId: string; c
               <textarea id={`expected-${draft.key}`} value={draft.expected} onChange={(event) => update(draft.key, { expected: event.target.value })} rows={3} className={inputClass}/>
             </Field>
           </div>
-          <div className="flex items-center justify-between gap-3 pl-8">
-            <label className="flex cursor-pointer items-center gap-2 text-xs text-muted">
-              <input type="checkbox" checked={draft.mutates} onChange={(event) => update(draft.key, { mutates: event.target.checked })} className="accent-foreground"/>
-              Changes data{readOnly && draft.mutates && <span className="text-red-700 dark:text-red-300"> (not allowed on this read-only environment)</span>}
-            </label>
+          <div className="flex flex-wrap items-center justify-between gap-3 pl-8">
+            <div className="flex flex-wrap items-center gap-4">
+              {suiteCases.length > 0 && (
+                <label className="flex items-center gap-2 text-xs text-muted">
+                  Suite case
+                  <Select value={draft.suiteCaseId ?? ""} onChange={(event) => update(draft.key, { suiteCaseId: event.target.value || null })} className="w-64 py-1 text-xs">
+                    <option value="">New case</option>
+                    {suiteCases.map((option) => (
+                      <option key={option.id} value={option.id}>
+                        Updates {suiteCaseOptionLabel(option)}
+                      </option>
+                    ))}
+                  </Select>
+                </label>
+              )}
+              <label className="flex cursor-pointer items-center gap-2 text-xs text-muted">
+                <input type="checkbox" checked={draft.mutates} onChange={(event) => update(draft.key, { mutates: event.target.checked })} className="accent-foreground"/>
+                Changes data{readOnly && draft.mutates && <span className="text-red-700 dark:text-red-300"> (not allowed on this read-only environment)</span>}
+              </label>
+            </div>
             <button type="button" onClick={() => remove(draft.key)} className={`${secondaryButtonClass} py-1.5`}>
               Delete case
             </button>

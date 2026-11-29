@@ -43,13 +43,24 @@ A feature run tests on its parent environment: the one whose branch it left
 most recently, found from git and shown on the form. It uses the parent's URL
 unless you give a feature URL.
 
-Passed tests can be added to the project's suite from the run or test page. A
-suite test is tied to the commit it was written for, and an environment runs it
-once that commit is merged into its branch, so tests go up from a feature to
-develop to main with the code. A later test can replace an older one as a new
-version, and a test can be retired at a commit. A smoke run replays an
-environment's suite (Prepare → Run → Save) with no Claude cost; Repair only runs
-when started from the run page. Every run starts by hand.
+Passed tests can be added to the project's suite from the run or test page.
+Each suite case gets a fixed key (S1, S2, …) and a saved ID that never comes
+from Claude's titles, and holds one or more versions of its spec. A version is
+tied to the commit it was written for, and an environment runs a case's newest
+version once that commit is merged into its branch, so changes go up from a
+feature to develop to main with the code. A case can be retired at a commit.
+
+Plan sees the suite cases that apply to the run's commit with their keys. It
+skips checks the suite already makes, and marks a case that updates one with
+its key (`"suiteCase": "S3"`), so adding it to the suite saves a new version of
+S3 instead of a duplicate. The key can be changed at the gate before Write.
+Every run's test case links to its suite case, and the case's page
+(`/projects/<slug>/suite/<n>`) lists its results across runs. The suite lives
+only in Postgres; nothing is committed to the target repo.
+
+A smoke run replays an environment's suite (Prepare → Run → Save) with no
+Claude cost; Repair only runs when started from the run page. Every run starts
+by hand.
 
 ## Running
 
@@ -86,7 +97,7 @@ step that failed or any earlier one.
 | Path | What |
 |---|---|
 | `qa-apps/<slug>.json` | Per-app config: repo, main branch, roles, environments. No secrets; each environment names the stored logins it uses. |
-| `src/db/schema.ts` | Tables: `apps`, `project_secrets`, `runs`, `test_cases`, `suite_tests`, `claude_calls`, `artifacts` |
+| `src/db/schema.ts` | Tables: `apps`, `project_secrets`, `runs`, `test_cases`, `suite_cases` (keys), `suite_tests` (their versions), `claude_calls`, `artifacts` |
 | `src/app/` | Dashboard: projects (side nav), runs as a tree per project (`/projects/<slug>`), run and test detail, new run; `/artifacts/<id>` serves videos, screenshots, traces |
 | `src/lib/` | Config and plan schemas (Zod), run queries, runner launcher; pure helpers in `helpers.ts` |
 | `src/types/` | All named types: `shared.types.ts`, `dashboard.types.ts`, `runner.types.ts` |

@@ -96,7 +96,7 @@ export async function updatePlannedCases(runId: string, cases: EditedCase[]) {
     for (const { id, ...fields } of cases) {
       if (id) await tx.update(schema.testCases).set(fields).where(eq(schema.testCases.id, id));
     }
-    const added = cases.filter((testCase) => !testCase.id).map(({ title, role, kind, mutates, steps, expected }) => ({ runId, title, role, kind, mutates, steps, expected, status: "planned" as const }));
+    const added = cases.filter((testCase) => !testCase.id).map(({ title, role, kind, mutates, suiteCaseId, steps, expected }) => ({ runId, title, role, kind, mutates, suiteCaseId, steps, expected, status: "planned" as const }));
     if (added.length > 0) await tx.insert(schema.testCases).values(added);
     return null;
   });

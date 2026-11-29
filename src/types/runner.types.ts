@@ -80,6 +80,15 @@ export interface StepInput {
   secrets: Record<string, string>;
 }
 
+export interface SuitePromptCase {
+  key: string;
+  title: string;
+  role: string;
+  mutates: boolean;
+  steps: string[];
+  expected: string;
+}
+
 export interface PromptTarget {
   baseUrl: string;
   branch: string;

@@ -13,11 +13,12 @@ import { RetryRunForm } from "@/components/retry-run-form";
 import { RunSteps } from "@/components/run-steps";
 import { CaseStatusBadge, RunStatusBadge, VerdictBadge } from "@/components/status-badge";
 import { AddPassedForm, RepairSmokeForm } from "@/components/suite-forms";
-import { canRepairSmoke, costByStep, countByStatus, deployedCommitLabel, depthLabel, failedStep, findEnvironment, formatCost, formatDateTime, formatDuration, gatePrompt, gatesLabel, isActive, maxTestsLabel, pausedGate, pluralize, retrySteps, runDuration, scenarioDetail, stepModelsLabel, scenarioTitle, shortId, shortSha, stepLabel, stripStepPrefix, totalCost } from "@/lib/helpers";
+import { canRepairSmoke, costByStep, countByStatus, deployedCommitLabel, depthLabel, failedStep, findEnvironment, formatCost, formatDateTime, formatDuration, gatePrompt, gatesLabel, isActive, maxTestsLabel, pausedGate, pluralize, retrySteps, runDuration, scenarioDetail, stepModelsLabel, scenarioTitle, shortId, shortSha, stepLabel, stripStepPrefix, suiteCaseOptions, totalCost } from "@/lib/helpers";
 import { loadAppConfig } from "@/lib/app-config";
 import { readRunLog } from "@/lib/run-files";
 import { getActiveRun, getRun, listCases, listClaudeCalls } from "@/lib/runs";
-import { listSuiteTests } from "@/lib/suite";
+import { loadSuite } from "@/lib/suite";
+import type { SuiteCaseOption } from "@/types/dashboard.types";
 import type { App, ClaudeCall, Run, TestCase } from "@/types/shared.types";
 
 export default function RunPage({ params }: PageProps<"/projects/[slug]/runs/[id]">) {
@@ -32,18 +33,19 @@ async function loadRun(slug: string, id: string) {
   const found = await getRun(id);
   if (!found || found.app.slug !== slug) return null;
   const editingPlan = pausedGate(found.run) === "writing";
-  const [cases, calls, log, activeRun, config, suiteTests] = await Promise.all([
+  const [cases, calls, log, activeRun, config, suite] = await Promise.all([
     listCases(id),
     listClaudeCalls(id),
     readRunLog(id),
     found.run.status === "queued" ? getActiveRun() : null,
     loadAppConfig(slug).catch(() => null),
-    listSuiteTests(found.app.id)
+    loadSuite(found.app.id)
   ]);
   const env = config ? findEnvironment(config, found.run.environment) : null;
   const roles = editingPlan && config ? Object.keys(config.roles) : null;
-  const inSuite = new Set(suiteTests.flatMap((test) => (test.sourceCaseId ? [test.sourceCaseId] : [])));
-  return { ...found, cases, calls, log, activeRun, roles, readOnly: env?.readOnly ?? false, envUrl: found.run.targetUrl ?? env?.baseUrl ?? null, inSuite, now: Date.now() };
+  const inSuite = new Set(suite.versions.flatMap((test) => (test.sourceCaseId ? [test.sourceCaseId] : [])));
+  const suiteCases = suiteCaseOptions(suite.cases, suite.versions);
+  return { ...found, cases, calls, log, activeRun, roles, readOnly: env?.readOnly ?? false, envUrl: found.run.targetUrl ?? env?.baseUrl ?? null, inSuite, suiteCases, now: Date.now() };
 }
 
 async function RunDetail({ params }: { params: Promise<{ slug: string; id: string }> }) {
@@ -52,7 +54,7 @@ async function RunDetail({ params }: { params: Promise<{ slug: string; id: strin
   const loaded = await loadRun(slug, id);
   if (!loaded) notFound();
 
-  const { run, app, cases, calls, log, activeRun, roles, readOnly, envUrl, inSuite, now } = loaded;
+  const { run, app, cases, calls, log, activeRun, roles, readOnly, envUrl, inSuite, suiteCases, now } = loaded;
   const active = isActive(run.status);
   const cancellable = active || run.status === "paused";
   const canAddPassed = run.scenario !== "smoke" && run.status === "done" && cases.some((testCase) => (testCase.status === "passed" || testCase.status === "flaky") && !inSuite.has(testCase.id));
@@ -116,7 +118,7 @@ async function RunDetail({ params }: { params: Promise<{ slug: string; id: strin
       </dl>
 
       <Section title={`Test cases (${cases.length})`} aside={canAddPassed && <AddPassedForm runId={run.id}/>}>
-        {roles ? <PlanEditor key={cases.map((testCase) => testCase.id).join()} runId={run.id} cases={cases} roles={roles} readOnly={readOnly}/> : <CasesTable run={run} slug={app.slug} cases={cases} inSuite={inSuite}/>}
+        {roles ? <PlanEditor key={cases.map((testCase) => testCase.id).join()} runId={run.id} cases={cases} roles={roles} readOnly={readOnly} suiteCases={suiteCases}/> : <CasesTable run={run} slug={app.slug} cases={cases} inSuite={inSuite} suiteCases={suiteCases}/>}
       </Section>
 
       {calls.length > 0 && (
@@ -204,7 +206,7 @@ function RunAlerts({ run, activeRun, keptCases, cases }: { run: Run; activeRun: 
   );
 }
 
-function CasesTable({ run, slug, cases, inSuite }: { run: Run; slug: string; cases: TestCase[]; inSuite: Set<string> }) {
+function CasesTable({ run, slug, cases, inSuite, suiteCases }: { run: Run; slug: string; cases: TestCase[]; inSuite: Set<string>; suiteCases: SuiteCaseOption[] }) {
   if (cases.length === 0) {
     const message = isActive(run.status) ? "Test cases appear once the plan step finishes." : "This run has no test cases.";
     return <p className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted">{message}</p>;
@@ -233,7 +235,7 @@ function CasesTable({ run, slug, cases, inSuite }: { run: Run; slug: string; cas
                   {testCase.title}
                 </Link>
                 {testCase.kind === "edge" && <span className="ml-2 text-xs text-muted">edge case</span>}
-                {inSuite.has(testCase.id) && <span className="ml-2 text-xs text-emerald-700 dark:text-emerald-400">in suite</span>}
+                <SuiteCaseChip slug={slug} option={suiteCases.find((option) => option.id === testCase.suiteCaseId)} saved={inSuite.has(testCase.id)} replay={run.scenario === "smoke"}/>
               </td>
               <td className="px-4 py-3 align-top text-muted">{testCase.role}</td>
               <td className="px-4 py-3 align-top">{testCase.verdict ? <VerdictBadge verdict={testCase.verdict}/> : <span className="text-subtle">—</span>}</td>
@@ -243,6 +245,16 @@ function CasesTable({ run, slug, cases, inSuite }: { run: Run; slug: string; cas
         </tbody>
       </table>
     </div>
+  );
+}
+
+function SuiteCaseChip({ slug, option, saved, replay }: { slug: string; option: SuiteCaseOption | undefined; saved: boolean; replay: boolean }) {
+  if (!option) return null;
+  const label = saved ? `${option.key} · in suite` : replay ? option.key : `updates ${option.key}`;
+  return (
+    <Link href={`/projects/${slug}/suite/${option.number}`} title={option.title} className={`relative z-10 ml-2 font-mono text-xs hover:underline ${saved ? "text-emerald-700 dark:text-emerald-400" : "text-muted"}`}>
+      {label}
+    </Link>
   );
 }
 

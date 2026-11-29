@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import type { apps, artifacts, claudeCalls, depthEnum, projectSecrets, runs, scenarioEnum, suiteTests, testCases } from "@/db/schema";
+import type { apps, artifacts, claudeCalls, depthEnum, projectSecrets, runs, scenarioEnum, suiteCases, suiteTests, testCases } from "@/db/schema";
 import type { appConfigSchema, environmentSchema, loginNamesSchema, roleSchema } from "@/lib/app-config";
 
 export type App = typeof apps.$inferSelect;
@@ -8,6 +8,7 @@ export type TestCase = typeof testCases.$inferSelect;
 export type Artifact = typeof artifacts.$inferSelect;
 export type ClaudeCall = typeof claudeCalls.$inferSelect;
 export type ProjectSecret = typeof projectSecrets.$inferSelect;
+export type SuiteCase = typeof suiteCases.$inferSelect;
 export type SuiteTest = typeof suiteTests.$inferSelect;
 
 export type Scenario = (typeof scenarioEnum.enumValues)[number];
@@ -34,11 +35,16 @@ export interface TreeEnvironment {
   parent?: string;
 }
 
-export type SuiteState = "runs" | "waiting" | "replaced" | "retired" | "read_only";
+export type SuiteState = "runs" | "waiting" | "retired" | "read_only";
+
+export interface SuiteCaseState {
+  state: SuiteState;
+  version: SuiteTest | null;
+}
 
 export interface SuiteSelection {
   selected: SuiteTest[];
-  states: Map<string, SuiteState>;
+  states: Map<string, SuiteCaseState>;
 }
 
 export interface LoginCheckInput {

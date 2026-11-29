@@ -1,10 +1,10 @@
 import { shortId, shortSha } from "@/lib/helpers";
-import type { PromptTarget, RepairTarget, RunContext, SpecTarget } from "@/types/runner.types";
+import type { PromptTarget, RepairTarget, RunContext, SpecTarget, SuitePromptCase } from "@/types/runner.types";
 import type { AppConfig, Run } from "@/types/shared.types";
 
 const readOnlyRule = "This environment is production and read-only. Nothing may create, change or delete data: no saves, submits, uploads, deletes or sign-ups. Only open pages, search, filter and read.";
 
-export function buildPlanPrompt(run: Run, app: AppConfig, target: PromptTarget, context: RunContext, maxTests: number) {
+export function buildPlanPrompt(run: Run, app: AppConfig, target: PromptTarget, context: RunContext, maxTests: number, suite: SuitePromptCase[]) {
   const roles = Object.entries(app.roles).map(([name, role]) => ("skip" in role ? `- ${name}: not signed in (public pages only)` : `- ${name}: signed in as a ${name} user`));
   const allowedKinds = run.depth === "base" ? '"base" only' : '"base" and "edge"';
 
@@ -31,6 +31,23 @@ export function buildPlanPrompt(run: Run, app: AppConfig, target: PromptTarget, 
           `Prioritise: signing in and the core flows each role relies on first, then secondary pages. Cover each role.`
         ];
 
+  const suiteSection =
+    suite.length > 0
+      ? [
+          `## Tests that already exist (the suite)`,
+          ``,
+          `These cases are already in the project's suite and replay on every smoke run, so the flows they check are covered. Each has a fixed key:`,
+          ``,
+          ...suite.flatMap((entry) => [`- ${entry.key} (${entry.role}, ${entry.mutates ? "changes data" : "read-only"}): ${entry.title}`, `    Steps: ${entry.steps.join(" → ")}`, `    Expected: ${entry.expected}`]),
+          ``,
+          context.scenario === "feature"
+            ? `Don't plan a check a suite case already makes. If this change alters what a suite case checks or how a user does it, plan the updated case in full and set "suiteCase" to that case's key; the suite keeps it as a new version under the same key.`
+            : `Plan the flows the suite doesn't cover yet. If the code no longer matches what a suite case checks, plan the updated case in full and set "suiteCase" to that case's key; the suite keeps it as a new version under the same key.`,
+          `Leave "suiteCase" out of a new check. Only use a key listed here, keep that case's role, and never give two cases the same key.`,
+          ``
+        ]
+      : [];
+
   return [
     `You are planning end-to-end browser tests for a deployed web app. You only plan; another step writes and runs the tests.`,
     ``,
@@ -45,6 +62,7 @@ export function buildPlanPrompt(run: Run, app: AppConfig, target: PromptTarget, 
     ``,
     ...scope,
     ``,
+    ...suiteSection,
     `## Depth`,
     ``,
     run.depth === "base"
@@ -73,7 +91,8 @@ export function buildPlanPrompt(run: Run, app: AppConfig, target: PromptTarget, 
     "```json",
     `{"cases": [{"title": "Short name of the check", "role": "${Object.keys(app.roles)[0]}", "kind": "base", "mutates": true, "steps": ["Open /some/page", "Click Save"], "expected": "A confirmation message appears and the list shows the new item."}]}`,
     "```",
-    `"role" must be one of: ${Object.keys(app.roles).join(", ")}. "kind" may be ${allowedKinds}.`
+    `"role" must be one of: ${Object.keys(app.roles).join(", ")}. "kind" may be ${allowedKinds}.`,
+    ...(suite.length > 0 ? [`Add "suiteCase": "${suite[0].key}" to a case only when it updates that suite case.`] : [])
   ].join("\n");
 }
 

@@ -3,10 +3,11 @@ import path from "node:path";
 import { mkdir, writeFile } from "node:fs/promises";
 import { eq } from "drizzle-orm";
 import { db, schema } from "@/db";
-import { defaultMaxTests, parsePlan } from "@/lib/helpers";
+import { defaultMaxTests, parsePlan, pluralize, suiteCaseKey } from "@/lib/helpers";
+import { applicableSuite } from "@/lib/suite";
 import { askClaude } from "@/runner/claude";
 import { buildPlanPrompt, buildPlanRetryPrompt } from "@/runner/prompts";
-import type { RunContext, StepInput } from "@/types/runner.types";
+import type { RunContext, StepInput, SuitePromptCase } from "@/types/runner.types";
 
 const planTimeoutMs = 15 * 60_000;
 
@@ -16,15 +17,20 @@ export async function plan({ run, app, env, baseUrl, runDir }: StepInput, contex
   const planDir = path.join(runDir, "plan");
   await mkdir(planDir, { recursive: true });
 
+  const suite = await suiteForPlan(run.appId, app.repoPath, context.head.sha);
+  const suiteIds = new Map(suite.map((entry) => [entry.key, entry.id]));
+  const suiteRoles = new Map(suite.map((entry) => [entry.key, entry.role]));
+  if (suite.length > 0) console.log(`${pluralize(suite.length, "suite case")} already cover ${context.head.label}; Plan reuses their keys`);
+
   const ask = async (prompt: string, attempt: number) => {
     await writeFile(path.join(planDir, `prompt-${attempt}.md`), prompt);
     const result = await askClaude({ runId: run.id, step: "planning", label: `Attempt ${attempt}` }, prompt, { cwd: context.codeDir, tools: ["Read", "Glob", "Grep"], timeoutMs: planTimeoutMs, model: run.models.planning });
     await writeFile(path.join(planDir, `answer-${attempt}.md`), result.text);
     console.log(`Plan attempt ${attempt}: ${Math.round((result.durationMs ?? 0) / 1000)}s, $${(result.costUsd ?? 0).toFixed(2)}`);
-    return parsePlan(result.text, roles, run.depth, env.readOnly);
+    return parsePlan(result.text, roles, run.depth, env.readOnly, suiteRoles);
   }
 
-  const prompt = buildPlanPrompt(run, app, { baseUrl, branch: env.branch, readOnly: env.readOnly }, context, maxTests);
+  const prompt = buildPlanPrompt(run, app, { baseUrl, branch: env.branch, readOnly: env.readOnly }, context, maxTests, suite);
   let parsed = await ask(prompt, 1);
   if (!parsed.ok) {
     console.log(`Plan rejected: ${parsed.error}. Retrying once.`);
@@ -36,12 +42,24 @@ export async function plan({ run, app, env, baseUrl, runDir }: StepInput, contex
   if (parsed.droppedEdgeCases > 0) console.log(`Dropped ${parsed.droppedEdgeCases} edge cases (depth is base)`);
   if (parsed.droppedMutating > 0) console.log(`Dropped ${parsed.droppedMutating} cases that change data (${env.branch} is read-only)`);
   if (parsed.plan.cases.length > maxTests) console.log(`Kept the top ${maxTests} of ${parsed.plan.cases.length} cases`);
+  const updates = cases.filter((testCase) => testCase.suiteCase).length;
+  if (updates > 0) console.log(`${pluralize(updates, "case")} update existing suite cases`);
 
   await writeFile(path.join(planDir, "plan.json"), `${JSON.stringify({ cases }, null, 2)}\n`);
   await db.transaction(async (tx) => {
     await tx.delete(schema.testCases).where(eq(schema.testCases.runId, run.id));
-    await tx.insert(schema.testCases).values(cases.map((testCase) => ({ runId: run.id, ...testCase, status: "planned" as const })));
+    await tx.insert(schema.testCases).values(
+      cases.map(({ title, role, kind, mutates, steps, expected, suiteCase }) => ({ runId: run.id, title, role, kind, mutates, steps, expected, suiteCaseId: suiteCase ? (suiteIds.get(suiteCase) ?? null) : null, status: "planned" as const }))
+    );
     await tx.update(schema.runs).set({ plan: { cases }, foundCases: parsed.plan.cases.length }).where(eq(schema.runs.id, run.id));
   });
   console.log(`Planned ${cases.length} cases`);
+}
+
+async function suiteForPlan(appId: string, repoPath: string, headSha: string): Promise<(SuitePromptCase & { id: string })[]> {
+  const { cases, selected } = await applicableSuite(appId, repoPath, headSha, false);
+  return selected.flatMap((version) => {
+    const suiteCase = cases.find((candidate) => candidate.id === version.caseId);
+    return suiteCase ? [{ id: suiteCase.id, key: suiteCaseKey(suiteCase.number), title: version.title, role: version.role, mutates: version.mutates, steps: version.steps, expected: version.expected }] : [];
+  });
 }

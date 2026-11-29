@@ -1,9 +1,9 @@
 import { caseStatusEnum } from "@/db/schema";
 import type { ZodType } from "zod";
 import { testPlanSchema } from "@/lib/plan-schema";
-import type { CaseDraft, CommitOption, DiffLine, EditedCase, NavBranch, NavLocation, NavRun, ProjectRun, RefSuggestion, RunCostSample, RunDraft, RunEstimate, RunGroup, StepCosts, StepState } from "@/types/dashboard.types";
-import type { PlanParseResult, PlaywrightReport, ReportSuite, ReportedTest } from "@/types/runner.types";
-import type { AppConfig, CaseCounts, ClaudeCall, ClaudeStep, Depth, EnvironmentConfig, GateStep, LoginNames, ModelChoice, Run, RunScope, RunStatus, Scenario, StepModels, SuiteSelection, SuiteState, SuiteTest, TestCase, TreeEnvironment } from "@/types/shared.types";
+import type { CaseDraft, CommitOption, DiffLine, EditedCase, NavBranch, NavLocation, NavRun, ProjectRun, RefSuggestion, RunCostSample, RunDraft, RunEstimate, RunGroup, StepCosts, StepState, SuiteCaseOption } from "@/types/dashboard.types";
+import type { PlanParseResult, PlaywrightReport, ReportSuite, ReportedTest, TestPlan } from "@/types/runner.types";
+import type { AppConfig, CaseCounts, ClaudeCall, ClaudeStep, Depth, EnvironmentConfig, GateStep, LoginNames, ModelChoice, Run, RunScope, RunStatus, Scenario, StepModels, SuiteCase, SuiteCaseState, SuiteSelection, SuiteState, SuiteTest, TestCase, TreeEnvironment } from "@/types/shared.types";
 
 export const runSteps = ["preparing", "planning", "writing", "running", "repairing", "saving"] as const satisfies RunStatus[];
 export const smokeSteps = ["preparing", "running", "repairing", "saving"] as const satisfies RunStatus[];
@@ -86,11 +86,11 @@ export function pausedGate(run: Run) {
 }
 
 export function caseDrafts(cases: TestCase[]): CaseDraft[] {
-  return cases.map((testCase) => ({ key: testCase.id, id: testCase.id, title: testCase.title, role: testCase.role, kind: testCase.kind, mutates: testCase.mutates, steps: testCase.steps.join("\n"), expected: testCase.expected }));
+  return cases.map((testCase) => ({ key: testCase.id, id: testCase.id, title: testCase.title, role: testCase.role, kind: testCase.kind, mutates: testCase.mutates, suiteCaseId: testCase.suiteCaseId, steps: testCase.steps.join("\n"), expected: testCase.expected }));
 }
 
 export function draftToCase(draft: CaseDraft): EditedCase {
-  return { ...(draft.id && { id: draft.id }), title: draft.title.trim(), role: draft.role, kind: draft.kind, mutates: draft.mutates, steps: splitSteps(draft.steps), expected: draft.expected.trim() }
+  return { ...(draft.id && { id: draft.id }), title: draft.title.trim(), role: draft.role, kind: draft.kind, mutates: draft.mutates, suiteCaseId: draft.suiteCaseId, steps: splitSteps(draft.steps), expected: draft.expected.trim() }
 }
 
 const gatePrompts: Record<GateStep, string> = {
@@ -515,21 +515,41 @@ export function pickParent(distances: { branch: string; commits: number }[], dep
   return sorted[0]?.branch ?? null;
 }
 
-export function selectSuite(tests: SuiteTest[], reachable: Set<string>, readOnly: boolean): SuiteSelection {
-  const states = new Map<string, SuiteState>();
-  const merged = tests.filter((test) => reachable.has(test.sourceCommit));
-  const replaced = new Set(merged.flatMap((test) => (test.supersedesId ? [test.supersedesId] : [])));
+export function suiteCaseKey(number: number) {
+  return `S${number}`;
+}
+
+export function latestVersion(versions: SuiteTest[]) {
+  return versions.reduce<SuiteTest | null>((latest, version) => (!latest || version.version > latest.version ? version : latest), null);
+}
+
+export function suiteCaseOptions(cases: SuiteCase[], versions: SuiteTest[]): SuiteCaseOption[] {
+  return cases.flatMap((suiteCase) => {
+    const latest = latestVersion(versions.filter((version) => version.caseId === suiteCase.id));
+    return latest ? [{ id: suiteCase.id, number: suiteCase.number, key: suiteCaseKey(suiteCase.number), title: latest.title, role: latest.role, retiredAtCommit: suiteCase.retiredAtCommit }] : [];
+  });
+}
+
+export function suiteCaseOptionLabel(option: SuiteCaseOption) {
+  return `${option.key} · ${option.title}${option.retiredAtCommit ? " (retired)" : ""}`;
+}
+
+function caseState(suiteCase: SuiteCase, current: SuiteTest | null, reachable: Set<string>, readOnly: boolean): SuiteState {
+  if (!current) return "waiting";
+  if (suiteCase.retiredAtCommit && reachable.has(suiteCase.retiredAtCommit)) return "retired";
+  if (readOnly && current.mutates) return "read_only";
+  return "runs";
+}
+
+export function selectSuite(cases: SuiteCase[], versions: SuiteTest[], reachable: Set<string>, readOnly: boolean): SuiteSelection {
+  const states = new Map<string, SuiteCaseState>();
   const selected: SuiteTest[] = [];
 
-  for (const test of tests) {
-    if (!reachable.has(test.sourceCommit)) states.set(test.id, "waiting");
-    else if (replaced.has(test.id)) states.set(test.id, "replaced");
-    else if (test.retiredAtCommit && reachable.has(test.retiredAtCommit)) states.set(test.id, "retired");
-    else if (readOnly && test.mutates) states.set(test.id, "read_only");
-    else {
-      states.set(test.id, "runs");
-      selected.push(test);
-    }
+  for (const suiteCase of cases) {
+    const current = latestVersion(versions.filter((version) => version.caseId === suiteCase.id && reachable.has(version.sourceCommit)));
+    const state = caseState(suiteCase, current, reachable, readOnly);
+    states.set(suiteCase.id, { state, version: current });
+    if (state === "runs" && current) selected.push(current);
   }
   return { selected, states }
 }
@@ -537,7 +557,6 @@ export function selectSuite(tests: SuiteTest[], reachable: Set<string>, readOnly
 const suiteStateLabels: Record<SuiteState, string> = {
   runs: "Runs",
   waiting: "Not merged",
-  replaced: "Replaced",
   retired: "Retired",
   read_only: "Skipped (read-only)"
 }
@@ -566,7 +585,7 @@ export function truncate(text: string, maxChars: number) {
   return text.length <= maxChars ? { text, truncated: false } : { text: text.slice(0, maxChars), truncated: true }
 }
 
-export function parsePlan(answer: string, roles: string[], depth: Depth, readOnly: boolean): PlanParseResult {
+export function parsePlan(answer: string, roles: string[], depth: Depth, readOnly: boolean, suiteRoles: Map<string, string> = new Map()): PlanParseResult {
   let json: unknown;
   try {
     json = extractJson(answer);
@@ -580,10 +599,26 @@ export function parsePlan(answer: string, roles: string[], depth: Depth, readOnl
   const unknownRoles = [...new Set(parsed.data.cases.map((testCase) => testCase.role).filter((role) => !roles.includes(role)))];
   if (unknownRoles.length > 0) return { ok: false, error: `Unknown role(s) ${unknownRoles.join(", ")}; use one of ${roles.join(", ")}` }
 
+  const suiteError = checkSuiteKeys(parsed.data.cases, suiteRoles);
+  if (suiteError) return { ok: false, error: suiteError }
+
   const byDepth = depth === "base" ? parsed.data.cases.filter((testCase) => testCase.kind === "base") : parsed.data.cases;
   const cases = readOnly ? byDepth.filter((testCase) => !testCase.mutates) : byDepth;
   if (cases.length === 0) return { ok: false, error: readOnly ? "The plan has no read-only cases; this environment can't run tests that change data" : "The plan has no usable cases" }
   return { ok: true, plan: { cases }, droppedEdgeCases: parsed.data.cases.length - byDepth.length, droppedMutating: byDepth.length - cases.length }
+}
+
+function checkSuiteKeys(cases: TestPlan["cases"], suiteRoles: Map<string, string>) {
+  const linked = cases.filter((testCase) => testCase.suiteCase);
+  const unknown = [...new Set(linked.map((testCase) => testCase.suiteCase!).filter((key) => !suiteRoles.has(key)))];
+  if (unknown.length > 0) return `Unknown suite case key(s) ${unknown.join(", ")}; use a key from the suite list or leave "suiteCase" out`;
+
+  const wrongRole = linked.find((testCase) => suiteRoles.get(testCase.suiteCase!) !== testCase.role);
+  if (wrongRole) return `"${wrongRole.title}" updates ${wrongRole.suiteCase}, which runs as ${suiteRoles.get(wrongRole.suiteCase!)}; keep that role or leave "suiteCase" out`;
+
+  const keys = linked.map((testCase) => testCase.suiteCase!);
+  const repeated = keys.find((key, i) => keys.indexOf(key) !== i);
+  return repeated ? `More than one case updates ${repeated}; each suite case gets at most one` : null;
 }
 
 export function stripAnsi(text: string) {

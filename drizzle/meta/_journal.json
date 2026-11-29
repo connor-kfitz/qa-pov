@@ -64,6 +64,20 @@
       "when": 1795902622429,
       "tag": "0008_jazzy_firebrand",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1795911112345,
+      "tag": "0009_sad_screwball",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1795911136944,
+      "tag": "0010_panoramic_jocasta",
+      "breakpoints": true
     }
   ]
 }

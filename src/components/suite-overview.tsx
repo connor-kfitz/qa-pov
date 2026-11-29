@@ -1,30 +1,33 @@
 import Link from "next/link";
 
 import { SmokeRunButton } from "@/components/smoke-run-button";
-import { formatDateTime, pluralize, shortSha, suiteStateLabel } from "@/lib/helpers";
-import type { SuiteOverview as SuiteOverviewData } from "@/types/dashboard.types";
+import { CaseStatusBadge } from "@/components/status-badge";
+import { formatRelative, pluralize, shortSha, suiteStateLabel } from "@/lib/helpers";
+import type { SuiteEnvironmentColumn, SuiteOverview as SuiteOverviewData } from "@/types/dashboard.types";
 import type { SuiteState } from "@/types/shared.types";
 
-const stateClasses: Record<SuiteState, string> = {
+export const suiteStateClasses: Record<SuiteState, string> = {
   runs: "text-emerald-700 dark:text-emerald-400",
   waiting: "text-amber-800 dark:text-amber-300",
-  replaced: "text-subtle",
   retired: "text-subtle",
   read_only: "text-muted"
 }
 
-export function SuiteOverview({ slug, overview }: { slug: string; overview: SuiteOverviewData }) {
-  const { tests, environments } = overview;
-  const titles = new Map(tests.map((test) => [test.id, test.title]));
+function waitingForParent(env: SuiteEnvironmentColumn, parent: SuiteEnvironmentColumn | undefined) {
+  if (!parent) return 0;
+  return Object.entries(env.states).filter(([caseId, { state, version }]) => state === "runs" && parent.states[caseId]?.version?.id !== version?.id).length;
+}
+
+export function SuiteOverview({ slug, overview, now }: { slug: string; overview: SuiteOverviewData; now: number }) {
+  const { cases, environments } = overview;
 
   return (
     <div className="flex flex-col gap-3">
-      <p className="text-sm text-muted">Each test belongs to the commit it was written for. An environment runs it once that commit is merged into its branch, so tests go up from feature to develop to main with the code.</p>
+      <p className="text-sm text-muted">Each suite case has a fixed key. A new version belongs to the commit it was written for, and an environment runs a case&apos;s newest version once that commit is merged into its branch, so changes go up from feature to develop to main with the code.</p>
 
       <div className="grid gap-3 sm:grid-cols-3">
         {environments.map((env) => {
-          const parent = environments.find((candidate) => candidate.branch === env.parent);
-          const waiting = parent ? tests.filter((test) => env.states[test.id] === "runs" && parent.states[test.id] === "waiting").length : 0;
+          const waiting = waitingForParent(env, environments.find((candidate) => candidate.branch === env.parent));
           return (
             <div key={env.branch} className="flex flex-col gap-2 rounded-lg border bg-panel p-4 text-sm">
               <p className="font-mono font-medium">
@@ -32,26 +35,26 @@ export function SuiteOverview({ slug, overview }: { slug: string; overview: Suit
                 {env.parent && <span className="font-sans font-normal text-muted"> ← from {env.parent}</span>}
               </p>
               <p className="text-muted">
-                {pluralize(env.runs, "test")} run here{env.head ? <> · at <span className="font-mono">{shortSha(env.head)}</span></> : " · branch not found locally"}
+                {pluralize(env.runs, "case")} run here{env.head ? <> · at <span className="font-mono">{shortSha(env.head)}</span></> : " · branch not found locally"}
                 {env.readOnly && " · read-only"}
               </p>
-              {waiting > 0 && <p className="text-amber-800 dark:text-amber-300">{pluralize(waiting, "test")} waiting to reach {env.parent}</p>}
-              <SmokeRunButton slug={slug} branch={env.branch} disabledReason={!env.baseUrl ? `${env.branch} has no URL yet` : env.runs === 0 ? `No suite tests apply to ${env.branch} yet` : null}/>
+              {waiting > 0 && <p className="text-amber-800 dark:text-amber-300">{pluralize(waiting, "change")} waiting to reach {env.parent}</p>}
+              <SmokeRunButton slug={slug} branch={env.branch} disabledReason={!env.baseUrl ? `${env.branch} has no URL yet` : env.runs === 0 ? `No suite cases apply to ${env.branch} yet` : null}/>
             </div>
           );
         })}
       </div>
 
-      {tests.length === 0 ? (
-        <p className="rounded-lg border border-dashed px-4 py-8 text-center text-sm text-muted">No suite tests yet. Open a finished feature or entire-branch run and add its passed tests.</p>
+      {cases.length === 0 ? (
+        <p className="rounded-lg border border-dashed px-4 py-8 text-center text-sm text-muted">No suite cases yet. Open a finished feature or entire-branch run and add its passed tests.</p>
       ) : (
         <div className="overflow-x-auto rounded-lg border">
-          <table className="w-full min-w-[720px] text-left text-sm">
+          <table className="w-full min-w-[760px] text-left text-sm">
             <thead className="border-b bg-panel text-xs text-muted">
               <tr>
-                <th className="px-4 py-2.5 font-medium">Test</th>
-                <th className="px-4 py-2.5 font-medium">Role</th>
-                <th className="px-4 py-2.5 font-medium">Commit</th>
+                <th className="px-4 py-2.5 font-medium">Key</th>
+                <th className="px-4 py-2.5 font-medium">Case</th>
+                <th className="px-4 py-2.5 font-medium">Last result</th>
                 {environments.map((env) => (
                   <th key={env.branch} className="px-4 py-2.5 font-mono font-medium">
                     {env.branch}
@@ -60,27 +63,35 @@ export function SuiteOverview({ slug, overview }: { slug: string; overview: Suit
               </tr>
             </thead>
             <tbody className="divide-y">
-              {tests.map((test) => (
-                <tr key={test.id}>
+              {cases.map(({ suiteCase, key, latest, versionCount, lastResult }) => (
+                <tr key={suiteCase.id} className="relative hover:bg-hover">
+                  <td className="px-4 py-3 align-top font-mono text-xs text-muted">{key}</td>
                   <td className="px-4 py-3 align-top">
-                    {test.sourceRunId && test.sourceCaseId ? (
-                      <Link href={`/projects/${slug}/runs/${test.sourceRunId}/tests/${test.sourceCaseId}`} className="font-medium underline-offset-2 hover:underline">
-                        {test.title}
-                      </Link>
-                    ) : (
-                      <span className="font-medium">{test.title}</span>
-                    )}
+                    <Link href={`/projects/${slug}/suite/${suiteCase.number}`} className="font-medium after:absolute after:inset-0">
+                      {latest.title}
+                    </Link>
                     <p className="text-xs text-muted">
-                      {[test.mutates ? "changes data" : "read-only", test.supersedesId ? `replaces “${titles.get(test.supersedesId) ?? "an older test"}”` : null, test.retiredAtCommit ? `retired at ${shortSha(test.retiredAtCommit)}` : null, `added ${formatDateTime(test.createdAt)}`].filter(Boolean).join(" · ")}
+                      {[`as ${latest.role}`, latest.mutates ? "changes data" : "read-only", `v${latest.version}${versionCount > 1 ? ` of ${versionCount}` : ""} at ${shortSha(latest.sourceCommit)}`, suiteCase.retiredAtCommit ? `retired at ${shortSha(suiteCase.retiredAtCommit)}` : null].filter(Boolean).join(" · ")}
                     </p>
                   </td>
-                  <td className="px-4 py-3 align-top text-muted">{test.role}</td>
-                  <td className="px-4 py-3 align-top font-mono text-xs text-muted">{shortSha(test.sourceCommit)}</td>
+                  <td className="px-4 py-3 align-top">
+                    {lastResult ? (
+                      <div className="flex flex-col items-start gap-1">
+                        <CaseStatusBadge status={lastResult.testCase.status}/>
+                        <span className="text-xs text-muted">
+                          {lastResult.run.environment ?? lastResult.run.scenario} · {formatRelative(lastResult.run.finishedAt ?? lastResult.run.createdAt, now)}
+                        </span>
+                      </div>
+                    ) : (
+                      <span className="text-subtle">—</span>
+                    )}
+                  </td>
                   {environments.map((env) => {
-                    const state = env.states[test.id] ?? "waiting";
+                    const { state, version } = env.states[suiteCase.id] ?? { state: "waiting", version: null };
                     return (
-                      <td key={env.branch} className={`px-4 py-3 align-top text-xs ${stateClasses[state]}`}>
+                      <td key={env.branch} className={`px-4 py-3 align-top text-xs ${suiteStateClasses[state]}`}>
                         {suiteStateLabel(state)}
+                        {state === "runs" && version && versionCount > 1 && ` v${version.version}`}
                       </td>
                     );
                   })}

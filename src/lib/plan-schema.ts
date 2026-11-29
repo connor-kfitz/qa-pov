@@ -10,12 +10,17 @@ export const plannedCaseSchema = z.object({
   expected: z.string().min(1)
 });
 
+export const answeredCaseSchema = plannedCaseSchema.extend({
+  suiteCase: z.string().trim().toUpperCase().nullish()
+});
+
 export const editedCaseSchema = plannedCaseSchema.extend({
-  id: z.uuid().optional()
+  id: z.uuid().optional(),
+  suiteCaseId: z.uuid().nullable().default(null)
 });
 
 export const testPlanSchema = z.object({
-  cases: z.array(plannedCaseSchema).min(1)
+  cases: z.array(answeredCaseSchema).min(1)
 });
 
 export const repairVerdictSchema = z.object({
