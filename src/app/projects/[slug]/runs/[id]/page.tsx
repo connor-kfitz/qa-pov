@@ -14,7 +14,7 @@ import { RetryRunForm } from "@/components/retry-run-form";
 import { RunSteps } from "@/components/run-steps";
 import { CaseStatusBadge, RunStatusBadge, VerdictBadge } from "@/components/status-badge";
 import { AddPassedForm, RepairSmokeForm } from "@/components/suite-forms";
-import { canRepairSmoke, costByStep, criterionStatusLabel, countByStatus, deployedCommitLabel, depthLabel, failedStep, findEnvironment, formatCost, formatDateTime, formatDuration, gatePrompt, gatesLabel, isActive, maxTestsLabel, pausedGate, pluralize, retrySteps, runDuration, scenarioDetail, stepModelsLabel, scenarioTitle, shortId, shortSha, stepLabel, stripStepPrefix, suiteCaseOptions, totalCost } from "@/lib/helpers";
+import { canRepairSmoke, costByStep, criterionStatusLabel, countByStatus, deployedCommitLabel, depthLabel, failedStep, findEnvironment, formatCost, formatDateTime, formatDuration, gatePrompt, gatesLabel, isActive, maxTestsLabel, pausedGate, pluralize, retrySteps, runDuration, scenarioDetail, stepModelsLabel, scenarioTitle, shortId, shortSha, stepLabel, stripStepPrefix, suiteCaseOptions, testScopeLabel, totalCost } from "@/lib/helpers";
 import { loadAppConfig } from "@/lib/app-config";
 import { readRunLog } from "@/lib/run-files";
 import { getActiveRun, getRun, listCases, listClaudeCalls } from "@/lib/runs";
@@ -69,7 +69,7 @@ async function RunDetail({ params }: { params: Promise<{ slug: string; id: strin
         ]}
         back={{ href: `/projects/${app.slug}`, label: app.name }}
         title={scenarioTitle(run)}
-        description={`${scenarioDetail(run)} · ${depthLabel(run.depth)}`}
+        description={`${scenarioDetail(run)} · ${depthLabel(run.depth)} · ${testScopeLabel(run.testScope)}`}
         aside={
           <>
             {active && <AutoRefresh/>}
@@ -127,7 +127,7 @@ async function RunDetail({ params }: { params: Promise<{ slug: string; id: strin
       )}
 
       <Section title={`Test cases (${cases.length})`} aside={canAddPassed && <AddPassedForm runId={run.id}/>}>
-        {roles ? <PlanEditor key={cases.map((testCase) => testCase.id).join()} runId={run.id} cases={cases} roles={roles} readOnly={readOnly} suiteCases={suiteCases}/> : <CasesTable run={run} slug={app.slug} cases={cases} inSuite={inSuite} suiteCases={suiteCases}/>}
+        {roles ? <PlanEditor key={cases.map((testCase) => testCase.id).join()} runId={run.id} cases={cases} roles={roles} readOnly={readOnly} scope={run.testScope} suiteCases={suiteCases}/> : <CasesTable run={run} slug={app.slug} cases={cases} inSuite={inSuite} suiteCases={suiteCases}/>}
       </Section>
 
       {calls.length > 0 && (
@@ -249,6 +249,7 @@ function CasesTable({ run, slug, cases, inSuite, suiteCases }: { run: Run; slug:
                 <Link href={`/projects/${slug}/runs/${run.id}/tests/${testCase.id}`} className="font-medium after:absolute after:inset-0">
                   {testCase.title}
                 </Link>
+                {testCase.type === "api" && <span className="ml-2 text-xs text-muted">API</span>}
                 {testCase.kind === "edge" && <span className="ml-2 text-xs text-muted">edge case</span>}
                 <SuiteCaseChip slug={slug} option={suiteCases.find((option) => option.id === testCase.suiteCaseId)} saved={inSuite.has(testCase.id)} replay={run.scenario === "smoke"}/>
               </td>

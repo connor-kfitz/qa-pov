@@ -3,7 +3,7 @@ import Link from "next/link";
 import { secondaryButtonClass } from "@/components/page-header";
 import { SmokeRunButton } from "@/components/smoke-run-button";
 import { CaseStatusBadge } from "@/components/status-badge";
-import { formatRelative, pluralize, shortSha, smokeRunBlocker, suiteEnvironmentHref, suiteStateLabel } from "@/lib/helpers";
+import { formatRelative, pluralize, shortSha, smokeRunBlocker, suiteEnvironmentHref, suiteStateLabel, testTypeLabel } from "@/lib/helpers";
 import type { SuiteCaseSummary, SuiteEnvironmentColumn, SuiteOverview as SuiteOverviewData } from "@/types/dashboard.types";
 import type { SuiteState } from "@/types/shared.types";
 
@@ -84,7 +84,7 @@ export function EnvironmentSuite({ slug, env, cases, now }: { slug: string; env:
                       <Link href={`/projects/${slug}/suite/${suiteCase.number}`} className="font-medium after:absolute after:inset-0">
                         {version.title}
                       </Link>
-                      <p className="text-xs text-muted">{[`as ${version.role}`, version.mutates ? "changes data" : "read-only", `v${version.version}${versionCount > 1 ? ` of ${versionCount}` : ""} at ${shortSha(version.sourceCommit)}`].join(" · ")}</p>
+                      <p className="text-xs text-muted">{[testTypeLabel(version.type), `as ${version.role}`, version.mutates ? "changes data" : "read-only", `v${version.version}${versionCount > 1 ? ` of ${versionCount}` : ""} at ${shortSha(version.sourceCommit)}`].join(" · ")}</p>
                     </td>
                     <td className="px-4 py-3 align-top">
                       {lastResult ? (
@@ -128,7 +128,7 @@ export function EnvironmentSuite({ slug, env, cases, now }: { slug: string; env:
                         <Link href={`/projects/${slug}/suite/${suiteCase.number}`} className="font-medium after:absolute after:inset-0">
                           {latest.title}
                         </Link>
-                        <p className="text-xs text-muted">{[`as ${latest.role}`, latest.mutates ? "changes data" : "read-only"].join(" · ")}</p>
+                        <p className="text-xs text-muted">{[testTypeLabel(latest.type), `as ${latest.role}`, latest.mutates ? "changes data" : "read-only"].join(" · ")}</p>
                       </td>
                       <td className={`px-4 py-3 align-top text-xs ${suiteStateClasses[state]}`}>{suiteStateLabel(state)}</td>
                     </tr>

@@ -4,7 +4,7 @@ import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { and, asc, eq, inArray, isNotNull } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { diffFiles } from "@/lib/git";
-import { flattenReport, outageSuspected, parseAnswer, pluralize, toPosix, truncate } from "@/lib/helpers";
+import { flattenReport, outageSuspected, parseAnswer, playwrightProject, pluralize, toPosix, truncate } from "@/lib/helpers";
 import { playwrightReportSchema, repairReportSchema } from "@/lib/plan-schema";
 import { repairDiffPath } from "@/lib/run-files";
 import { askClaude } from "@/runner/claude";
@@ -63,6 +63,7 @@ export async function repair(input: StepInput) {
       title: testCase.title,
       role: testCase.role,
       kind: testCase.kind,
+      type: testCase.type,
       steps: testCase.steps,
       expected: testCase.expected,
       error: truncate(result?.error ?? "No error was recorded.", maxErrorChars).text,
@@ -73,25 +74,27 @@ export async function repair(input: StepInput) {
   for (const target of targets) await copyFile(path.join(testsDir, target.file), path.join(originalsDir, target.file));
 
   const verdicts: RepairReport["cases"] = [];
-  for (const role of [...new Set(targets.map((target) => target.role))]) {
-    const group = targets.filter((target) => target.role === role);
-    const prompt = buildRepairPrompt(run, app, baseUrl, role, group, { fixtureImport: fixtureImport(testsDir), verifyCommand: verifyCommand(role, path.join(repairDir, "claude-results")) });
-    await writeFile(path.join(repairDir, `prompt-${role}.md`), prompt);
+  for (const project of [...new Set(targets.map((target) => playwrightProject(target.role, target.type)))]) {
+    const group = targets.filter((target) => playwrightProject(target.role, target.type) === project);
+    const { role, type } = group[0];
+    const prompt = buildRepairPrompt(run, app, baseUrl, role, type, group, { fixtureImport: fixtureImport(testsDir), verifyCommand: verifyCommand(project, path.join(repairDir, "claude-results")) });
+    await writeFile(path.join(repairDir, `prompt-${project}.md`), prompt);
 
-    console.log(`Repairing ${group.length} failed ${role} tests`);
-    const result = await askClaude({ runId: run.id, step: "repairing", label: `${role}: ${pluralize(group.length, "failed test")}` }, prompt, {
+    const noun = type === "api" ? "failed API test" : "failed test";
+    console.log(`Repairing ${pluralize(group.length, `${role} ${noun}`)}`);
+    const result = await askClaude({ runId: run.id, step: "repairing", label: `${role}: ${pluralize(group.length, noun)}` }, prompt, {
       cwd: testsDir,
       tools: sessionTools,
       allowedTools: sessionAllowedTools,
       permissionMode: "acceptEdits",
       addDirs: [runDir],
-      mcpConfig: await writeBrowserConfig(repairDir, input, role),
+      mcpConfig: type === "api" ? undefined : await writeBrowserConfig(repairDir, input, role),
       env,
       timeoutMs: repairTimeoutMs,
       model: run.models.repairing
     });
-    await writeFile(path.join(repairDir, `answer-${role}.md`), result.text);
-    console.log(`Repair session for ${role}: ${Math.round((result.durationMs ?? 0) / 1000)}s, $${(result.costUsd ?? 0).toFixed(2)}`);
+    await writeFile(path.join(repairDir, `answer-${project}.md`), result.text);
+    console.log(`Repair session for ${project}: ${Math.round((result.durationMs ?? 0) / 1000)}s, $${(result.costUsd ?? 0).toFixed(2)}`);
     verdicts.push(...(parseAnswer(result.text, repairReportSchema)?.cases ?? []));
   }
 

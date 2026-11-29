@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { localRef, reachableCommits, resolveCommit } from "@/lib/git";
-import { latestVersion, parentBranch, selectSuite, suiteCaseKey, suiteCaseOptions } from "@/lib/helpers";
+import { latestVersion, parentBranch, selectSuite, suiteCaseKey, suiteCaseOptions, testTypeLabel } from "@/lib/helpers";
 import { readRunFile, runDir } from "@/lib/run-files";
 import type { SuiteCaseDetail, SuiteCaseResult, SuiteOverview, SuitePanelData } from "@/types/dashboard.types";
 import type { AppConfig, Run, TestCase } from "@/types/shared.types";
@@ -167,6 +167,8 @@ async function insertSuiteTest(run: Run, testCase: TestCase, suiteCaseId: string
     if (targetId) {
       const [target] = await tx.select({ appId: schema.suiteCases.appId }).from(schema.suiteCases).where(eq(schema.suiteCases.id, targetId));
       if (target?.appId !== run.appId) return "That suite case is from another project.";
+      const [latest] = await tx.select({ type: schema.suiteTests.type }).from(schema.suiteTests).where(eq(schema.suiteTests.caseId, targetId)).orderBy(desc(schema.suiteTests.version)).limit(1);
+      if (latest && latest.type !== testCase.type) return `That suite case is a ${testTypeLabel(latest.type)}, so this ${testTypeLabel(testCase.type)} can't be a new version of it. Add it as a new case.`;
     } else {
       const [{ next }] = await tx.select({ next: sql<number>`coalesce(max(${schema.suiteCases.number}), 0) + 1` }).from(schema.suiteCases).where(eq(schema.suiteCases.appId, run.appId));
       const [created] = await tx.insert(schema.suiteCases).values({ appId: run.appId, number: Number(next) }).returning({ id: schema.suiteCases.id });
@@ -183,6 +185,7 @@ async function insertSuiteTest(run: Run, testCase: TestCase, suiteCaseId: string
         title: testCase.title,
         role: testCase.role,
         kind: testCase.kind,
+        type: testCase.type,
         steps: testCase.steps,
         expected: testCase.expected,
         spec,

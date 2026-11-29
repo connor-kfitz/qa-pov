@@ -5,6 +5,7 @@ export const plannedCaseSchema = z.object({
   title: z.string().min(1),
   role: z.string().min(1),
   kind: z.enum(["base", "edge"]),
+  type: z.enum(["ui", "api"]),
   mutates: z.boolean().default(true),
   steps: z.array(z.string().min(1)).min(1),
   expected: z.string().min(1)

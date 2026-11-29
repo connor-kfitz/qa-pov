@@ -9,13 +9,23 @@ loadEnv({ path: path.join(projectRoot, ".env"), quiet: true });
 const { app, env, baseUrl } = loadRunTargetSync();
 const runDir = path.resolve(process.env.QA_RUN_DIR ?? "runs/manual");
 
-const roleProjects: Project[] = Object.keys(app.roles).map((role) => ({
-  name: role,
-  testDir: path.join(runDir, "tests"),
-  testMatch: `**/*.${role}.spec.ts`,
-  use: { storageState: authStatePath(app.slug, env.branch, role) },
-  dependencies: ["setup"]
-}));
+const roleProjects: Project[] = Object.keys(app.roles).flatMap((role) => [
+  {
+    name: role,
+    testDir: path.join(runDir, "tests"),
+    testMatch: `**/*.${role}.spec.ts`,
+    testIgnore: `**/*.api.${role}.spec.ts`,
+    use: { storageState: authStatePath(app.slug, env.branch, role) },
+    dependencies: ["setup"]
+  },
+  {
+    name: `${role}-api`,
+    testDir: path.join(runDir, "tests"),
+    testMatch: `**/*.api.${role}.spec.ts`,
+    use: { storageState: authStatePath(app.slug, env.branch, role), video: "off", screenshot: "off" },
+    dependencies: ["setup"]
+  }
+]);
 
 export default defineConfig({
   outputDir: path.join(runDir, "test-results"),

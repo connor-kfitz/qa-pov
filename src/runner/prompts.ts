@@ -1,12 +1,54 @@
-import { shortId, shortSha } from "@/lib/helpers";
+import { shortId, shortSha, testTypeLabel } from "@/lib/helpers";
 import type { PromptTarget, RepairTarget, RunContext, SpecTarget, SuitePromptCase } from "@/types/runner.types";
-import type { AppConfig, Run } from "@/types/shared.types";
+import type { AppConfig, Run, TestScope, TestType } from "@/types/shared.types";
 
 const readOnlyRule = "This environment is production and read-only. Nothing may create, change or delete data: no saves, submits, uploads, deletes or sign-ups. Only open pages, search, filter and read.";
+const readOnlyApiRule = "API tests here may only send GET or HEAD requests that change nothing.";
+
+const uiTypeLine = `"ui": a browser test that drives the live site as a user would. Use it for pages, forms and flows.`;
+const apiTypeLine = `"api": sends HTTP requests straight to one of the app's endpoints with Playwright, with no browser, and checks the status code and response.`;
+
+const untestableReasons: Record<TestScope, string> = {
+  both: "neither a browser test nor an API call can check it (copy sign-off, email content)",
+  ui: "a browser test can't check it (backend-only, copy sign-off, email content)",
+  api: "an API call can't check it (how a page looks or behaves, copy sign-off, email content)"
+}
+
+function apiRules(run: Run, scenario: RunContext["scenario"], readOnly: boolean) {
+  return [
+    `- Plan API tests only for HTTP endpoints you find in the code: route handlers (such as app/**/route.ts or pages/api/**) or a separate API server. Next.js server actions and plain form posts have no stable URL, so never plan an API test for them.`,
+    ...(scenario === "feature" ? [`- Only endpoints the diff adds or changes, or whose behaviour it changes.`] : []),
+    `- Each request carries the role's signed-in session cookies; a role that isn't signed in sends none.`,
+    `- Check the status code and the parts of the response the case is about (fields, values, headers such as Content-Type), not the whole body. For a download, check the status, Content-Type and that the body isn't empty.`,
+    ...(run.depth === "base_edge" ? [`- Edge cases for endpoints: a role that must not use one gets 401, 403 or a redirect to sign-in; invalid input gets a 4xx response, never a 500.`] : []),
+    `- An API test that sends POST, PUT, PATCH or DELETE, or anything else that changes data, has "mutates": true. The safety rules below apply to API tests too.`,
+    ...(readOnly ? [`- ${readOnlyApiRule}`] : [])
+  ];
+}
+
+function testTypeSection(run: Run, scenario: RunContext["scenario"], readOnly: boolean) {
+  if (run.testScope === "ui") return [`## Test type`, ``, `Every case is a UI test, "type": "ui": a browser test that drives the live site as a user would.`, ``];
+  if (run.testScope === "api") return [`## Test type`, ``, `Every case is an API test, ${apiTypeLine}`, ``, ...apiRules(run, scenario, readOnly), ``];
+  return [
+    `## Test types`,
+    ``,
+    `Each case has a "type":`,
+    `- ${uiTypeLine}`,
+    `- ${apiTypeLine}`,
+    ``,
+    `Pick the type that checks the behaviour most directly, and never plan the same check as both. If there are no endpoints to test, plan only "ui" cases.`,
+    ``,
+    `Rules for "api" cases:`,
+    ...apiRules(run, scenario, readOnly),
+    ``
+  ];
+}
 
 export function buildPlanPrompt(run: Run, app: AppConfig, target: PromptTarget, context: RunContext, maxTests: number, suite: SuitePromptCase[], requirements: string | null) {
   const roles = Object.entries(app.roles).map(([name, role]) => ("skip" in role ? `- ${name}: not signed in (public pages only)` : `- ${name}: signed in as a ${name} user`));
   const allowedKinds = run.depth === "base" ? '"base" only' : '"base" and "edge"';
+  const allowedTypes = run.testScope === "both" ? '"ui" or "api"' : `"${run.testScope}"`;
+  const exampleType = run.testScope === "api" ? "api" : "ui";
 
   const scope =
     context.scenario === "feature"
@@ -27,7 +69,7 @@ export function buildPlanPrompt(run: Run, app: AppConfig, target: PromptTarget, 
       : [
           `## What to test: the whole app on ${context.head.label}`,
           ``,
-          `Find the user-facing pages and flows in the code (routes, pages, forms, actions).`,
+          run.testScope === "api" ? `Find the HTTP endpoints in the code (route handlers, API routes).` : `Find the user-facing pages and flows in the code (routes, pages, forms, actions)${run.testScope === "both" ? " and the HTTP endpoints" : ""}.`,
           `Prioritise: signing in and the core flows each role relies on first, then secondary pages. Cover each role.`
         ];
 
@@ -38,12 +80,12 @@ export function buildPlanPrompt(run: Run, app: AppConfig, target: PromptTarget, 
           ``,
           `These cases are already in the project's suite and replay on every smoke run, so the flows they check are covered. Each has a fixed key:`,
           ``,
-          ...suite.flatMap((entry) => [`- ${entry.key} (${entry.role}, ${entry.mutates ? "changes data" : "read-only"}): ${entry.title}`, `    Steps: ${entry.steps.join(" → ")}`, `    Expected: ${entry.expected}`]),
+          ...suite.flatMap((entry) => [`- ${entry.key} (${testTypeLabel(entry.type)}, ${entry.role}, ${entry.mutates ? "changes data" : "read-only"}): ${entry.title}`, `    Steps: ${entry.steps.join(" → ")}`, `    Expected: ${entry.expected}`]),
           ``,
           context.scenario === "feature"
             ? `Don't plan a check a suite case already makes. If this change alters what a suite case checks or how a user does it, plan the updated case in full and set "suiteCase" to that case's key; the suite keeps it as a new version under the same key.`
             : `Plan the flows the suite doesn't cover yet. If the code no longer matches what a suite case checks, plan the updated case in full and set "suiteCase" to that case's key; the suite keeps it as a new version under the same key.`,
-          `Leave "suiteCase" out of a new check. Only use a key listed here, keep that case's role, and never give two cases the same key.`,
+          `Leave "suiteCase" out of a new check. Only use a key listed here, keep that case's role and type, and never give two cases the same key.`,
           ``
         ]
       : [];
@@ -62,14 +104,14 @@ export function buildPlanPrompt(run: Run, app: AppConfig, target: PromptTarget, 
         `- "tested": the diff implements it and a planned case checks it. Put those cases' numbers in "cases" (1 = the first case in "cases").`,
         `- "untested": the diff implements it but no planned case checks it, for example because the test cap ran out.`,
         `- "not_in_diff": nothing in the diff implements it. Say in "note" what looks missing, and don't plan a case for it.`,
-        `- "untestable": a browser test can't check it (backend-only, copy sign-off, email content). Say why in "note".`,
+        `- "untestable": ${untestableReasons[run.testScope]}. Say why in "note".`,
         `Plan cases for the criteria first, then the other risky flows, within the cap.`,
         ``
       ]
     : [];
 
   return [
-    `You are planning end-to-end browser tests for a deployed web app. You only plan; another step writes and runs the tests.`,
+    `You are planning end-to-end tests for a deployed web app. You only plan; another step writes and runs the tests.`,
     ``,
     `## The app`,
     ``,
@@ -82,6 +124,7 @@ export function buildPlanPrompt(run: Run, app: AppConfig, target: PromptTarget, 
     ``,
     ...scope,
     ``,
+    ...testTypeSection(run, context.scenario, target.readOnly),
     ...requirementsSection,
     ...suiteSection,
     `## Depth`,
@@ -104,15 +147,15 @@ export function buildPlanPrompt(run: Run, app: AppConfig, target: PromptTarget, 
     `## Output`,
     ``,
     `Plan at most ${maxTests} test cases, ordered by risk (most valuable first). Each case is one focused check.`,
-    `Write steps as plain-language user actions on the live site (what to click, type or open), not code.`,
-    `"expected" is what a user would see if the app works.`,
+    ...(run.testScope === "api" ? [] : [`For "ui" cases, write steps as plain-language user actions on the live site (what to click, type or open), not code, and "expected" is what a user would see if the app works.`]),
+    ...(run.testScope === "ui" ? [] : [`For "api" cases, write one request per step in words: the method, the path and what it sends (e.g. "POST /api/reviews with a rating of 5 and no comment"), not code. "expected" is the status code and what the response contains.`]),
     `"mutates" is true if the test creates, changes or deletes any data (even data it cleans up after), and false if it only opens pages and reads.`,
     ``,
     `Reply with only this JSON, no prose before or after:`,
     "```json",
-    `{"cases": [{"title": "Short name of the check", "role": "${Object.keys(app.roles)[0]}", "kind": "base", "mutates": true, "steps": ["Open /some/page", "Click Save"], "expected": "A confirmation message appears and the list shows the new item."}]}`,
+    `{"cases": [{"title": "Short name of the check", "role": "${Object.keys(app.roles)[0]}", "kind": "base", "type": "${exampleType}", "mutates": true, "steps": ["Open /some/page", "Click Save"], "expected": "A confirmation message appears and the list shows the new item."}]}`,
     "```",
-    `"role" must be one of: ${Object.keys(app.roles).join(", ")}. "kind" may be ${allowedKinds}.`,
+    `"role" must be one of: ${Object.keys(app.roles).join(", ")}. "kind" may be ${allowedKinds}. "type" must be ${allowedTypes} on every case.`,
     ...(suite.length > 0 ? [`Add "suiteCase": "${suite[0].key}" to a case only when it updates that suite case.`] : []),
     ...(requirements ? [`Add "criteria" beside "cases": [{"criterion": "A rating-only review can be saved", "status": "tested", "cases": [1], "note": ""}].`] : [])
   ].join("\n");
@@ -122,8 +165,8 @@ export function buildPlanRetryPrompt(prompt: string, error: string) {
   return `${prompt}\n\n## Fix your previous answer\n\nYour previous answer was rejected: ${error}\nReply again with only the corrected JSON.`;
 }
 
-export function buildWritePrompt(run: Run, app: AppConfig, target: Pick<PromptTarget, "baseUrl" | "readOnly">, role: string, targets: SpecTarget[], context: RunContext | null, paths: { fixtureImport: string; verifyCommand: string }) {
-  const cases = targets.flatMap((target, i) => [
+function specCaseLines(targets: SpecTarget[]) {
+  return targets.flatMap((target, i) => [
     `### ${i + 1}. ${target.file}`,
     ``,
     `- Title: ${target.title}`,
@@ -133,6 +176,10 @@ export function buildWritePrompt(run: Run, app: AppConfig, target: Pick<PromptTa
     `- Expected: ${target.expected}`,
     ``
   ]);
+}
+
+export function buildWritePrompt(run: Run, app: AppConfig, target: Pick<PromptTarget, "baseUrl" | "readOnly">, role: string, targets: SpecTarget[], context: RunContext | null, paths: { fixtureImport: string; verifyCommand: string }) {
+  const cases = specCaseLines(targets);
 
   return [
     `You write Playwright end-to-end tests for ${app.name}, a deployed web app, and check that each one runs.`,
@@ -191,7 +238,61 @@ export function buildWritePrompt(run: Run, app: AppConfig, target: Pick<PromptTa
   ].join("\n");
 }
 
-export function buildRepairPrompt(run: Run, app: AppConfig, baseUrl: string, role: string, targets: RepairTarget[], paths: { fixtureImport: string; verifyCommand: string }) {
+export function buildApiWritePrompt(run: Run, app: AppConfig, target: Pick<PromptTarget, "baseUrl" | "readOnly">, role: string, targets: SpecTarget[], context: RunContext | null, paths: { fixtureImport: string; verifyCommand: string }) {
+  return [
+    `You write Playwright API tests for ${app.name}, a deployed web app, and check that each one runs. API tests send HTTP requests straight to the app's endpoints; there is no browser.`,
+    ``,
+    `## Setup`,
+    ``,
+    `- Live URL: ${target.baseUrl}. Requests use relative paths (request.get("/api/reviews")); baseURL is set.`,
+    ...(target.readOnly ? [`- ${readOnlyRule} ${readOnlyApiRule} This applies to the tests and to anything you run.`] : []),
+    `- Every test here runs as the "${role}" role. The request fixture already carries that role's signed-in session cookies, so never sign in or out, and never set Cookie or Authorization headers yourself.`,
+    context ? `- The app's code (${context.head.label} at ${shortSha(context.head.sha)}) is in ${context.codeDir.split("\\").join("/")}. Read each endpoint's handler before you write: its path, method, inputs, auth checks and responses.` : `- The app's code isn't available; rely on the planned steps.`,
+    `- Write each test to the exact file name given below, in the current directory.`,
+    ``,
+    `## Test cases`,
+    ``,
+    ...specCaseLines(targets),
+    `## How to write each file`,
+    ``,
+    `- Import only from the shared fixture: import { expect, test } from "${paths.fixtureImport}"; never from "@playwright/test" directly.`,
+    `- One test per file. Its title is exactly the case title. Use the request fixture: test("<title>", async ({ request }) => { ... }). Never use page or a browser.`,
+    `- Wrap each planned step in await test.step("<step text>", async () => { ... }).`,
+    `- Assert the status with expect(response.status()).toBe(<code>), then the parts of the body or headers the case expects (await response.json(), response.headers()["content-type"]).`,
+    `- When the expected result is a redirect, pass { maxRedirects: 0 } so the test sees the redirect itself.`,
+    `- Assert the expected result exactly as planned. If the app doesn't do what the case expects, keep the assertion: that may be a real bug. Never weaken or delete an assertion to make a test pass.`,
+    `- Each test runs several times, so build every email and name it sends at runtime, unique to that one execution: e.g. const suffix = Date.now().toString(36) and the email qa-${shortId(run.id)}-1-\${suffix}@example.com.`,
+    `- Anything a test creates must be removed in test.afterEach (or try/finally) through the app's own endpoints, found by that unique value. If there's no way to delete it, say so in the note.`,
+    `- Style: TypeScript, double quotes, no semicolon directly after a closing brace, no trailing commas, no comments.`,
+    ``,
+    `## Safety rules (shared environment that sends real email)`,
+    ``,
+    `- Only send the requests the planned steps need, in the tests and in anything you run while checking.`,
+    `- Never call an endpoint that sends email to anyone except the signed-in test user, takes a payment, or reaches a third party.`,
+    `- Any user or record with an email address uses qa-${shortId(run.id)}-<n>-<unique suffix>@example.com, never a fixed address.`,
+    `- Only change data the test created; never edit or delete existing records or the test account itself.`,
+    `- Never read, print or write passwords, secrets or .env files.`,
+    ``,
+    `## Check each test`,
+    ``,
+    `After writing a file, run it once with exactly:`,
+    ``,
+    `    ${paths.verifyCommand} <file name>`,
+    ``,
+    `If it fails because the test is wrong (path, method, parameters, how it reads the response), fix the test and run it again, up to 3 tries.`,
+    `If it fails because the app responds differently from the expected result, stop fixing and report it as failed.`,
+    ``,
+    `## Output`,
+    ``,
+    `When every file is written and checked, reply with only this JSON:`,
+    "```json",
+    `{"cases": [{"file": "${targets[0]?.file ?? `01-example.api.${role}.spec.ts`}", "status": "passed", "note": "One sentence: what the test checks, or why it fails."}]}`,
+    "```",
+    `"status" is the result of your last run of that file: "passed" or "failed".`
+  ].join("\n");
+}
+
+export function buildRepairPrompt(run: Run, app: AppConfig, baseUrl: string, role: string, type: TestType, targets: RepairTarget[], paths: { fixtureImport: string; verifyCommand: string }) {
   const cases = targets.flatMap((target, i) => [
     `### ${i + 1}. ${target.file}`,
     ``,
@@ -203,7 +304,7 @@ export function buildRepairPrompt(run: Run, app: AppConfig, baseUrl: string, rol
     "```",
     target.error,
     "```",
-    target.evidence.length > 0 ? `- Evidence from the failure (read these): ${target.evidence.join(", ")}` : `- No screenshot or page snapshot was saved.`,
+    target.evidence.length > 0 ? `- Evidence from the failure (read these): ${target.evidence.join(", ")}` : type === "api" ? `- The error above is all that was saved; re-run the test to see the response.` : `- No screenshot or page snapshot was saved.`,
     ``
   ]);
 
@@ -212,9 +313,9 @@ export function buildRepairPrompt(run: Run, app: AppConfig, baseUrl: string, rol
     ``,
     `## Setup`,
     ``,
-    `- Live URL: ${baseUrl}. The tests run as the "${role}" role and are already signed in.`,
+    `- Live URL: ${baseUrl}. The tests run as the "${role}" role and are already signed in.${type === "api" ? " They are API tests: they call the app's endpoints with the request fixture, with no browser." : ""}`,
     `- The test files are in the current directory. They import from "${paths.fixtureImport}"; keep that.`,
-    `- You have a Playwright browser (the playwright MCP tools) signed in as ${role}. Use it to see what the page really does.`,
+    type === "api" ? `- To see what an endpoint really returns, add a temporary log of the status and body to the test, run it, then remove the log.` : `- You have a Playwright browser (the playwright MCP tools) signed in as ${role}. Use it to see what the page really does.`,
     ``,
     `## Failed tests`,
     ``,
@@ -230,13 +331,13 @@ export function buildRepairPrompt(run: Run, app: AppConfig, baseUrl: string, rol
     ``,
     `- Never weaken, loosen or delete an assertion about the expected result, and never change expected text to match what the app shows. If the app's behaviour differs from the plan, that's app_bug.`,
     `- Keep every test.step and the cleanup in test.afterEach. Change only what's needed to make the test follow the planned steps correctly.`,
-    `- Locate elements with getByRole, getByLabel, getByText or getByTestId; no waitForTimeout.`,
+    type === "api" ? `- Keep using the request fixture with relative paths; never add Cookie or Authorization headers or use a browser.` : `- Locate elements with getByRole, getByLabel, getByText or getByTestId; no waitForTimeout.`,
     `- After fixing a file, run it with exactly: ${paths.verifyCommand} <file name>`,
     `- At most 2 fix attempts per test. If it still fails, report your best verdict with fixed false.`,
     ``,
     `## Safety rules (shared environment that sends real email)`,
     ``,
-    `- Only do what the planned steps need in the browser. Don't click other buttons that save, send, publish or delete.`,
+    type === "api" ? `- Only send the requests the planned steps need. Never call other endpoints that save, send, publish or delete.` : `- Only do what the planned steps need in the browser. Don't click other buttons that save, send, publish or delete.`,
     `- Never submit the contact form or trigger an email to anyone except the signed-in test user.`,
     `- Forms that create users may send an email by default (a "send welcome email" or "notify" option). Turn it off before you save, both in tests and when you try steps by hand.`,
     `- Any user or record with an email address uses qa-${shortId(run.id)}-<n>-<unique suffix>@example.com, never a fixed address.`,

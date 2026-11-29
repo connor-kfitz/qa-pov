@@ -1,6 +1,6 @@
 import type { z } from "zod";
 import type { criterionAnswerSchema, plannedCaseSchema, playwrightReportSchema, repairReportSchema, repairVerdictSchema, reportSpecSchema, testPlanSchema, writeReportSchema } from "@/lib/plan-schema";
-import type { AppConfig, Depth, EnvironmentConfig, Run, RunStatus, Scenario } from "@/types/shared.types";
+import type { AppConfig, Depth, EnvironmentConfig, Run, RunStatus, Scenario, TestScope, TestType } from "@/types/shared.types";
 
 export interface ClaudeOptions {
   cwd?: string;
@@ -38,8 +38,9 @@ export type CriterionAnswer = z.infer<typeof criterionAnswerSchema>;
 export interface PlanParseOptions {
   roles: string[];
   depth: Depth;
+  scope: TestScope;
   readOnly: boolean;
-  suiteRoles?: Map<string, string>;
+  suiteCases?: Map<string, SuiteCaseIdentity>;
   needsCriteria?: boolean;
 }
 export type RepairVerdict = z.infer<typeof repairVerdictSchema>;
@@ -89,10 +90,16 @@ export interface StepInput {
   secrets: Record<string, string>;
 }
 
+export interface SuiteCaseIdentity {
+  role: string;
+  type: TestType;
+}
+
 export interface SuitePromptCase {
   key: string;
   title: string;
   role: string;
+  type: TestType;
   mutates: boolean;
   steps: string[];
   expected: string;
@@ -104,7 +111,7 @@ export interface PromptTarget {
   readOnly: boolean;
 }
 
-export type PlanParseResult = { ok: true; plan: TestPlan; droppedEdgeCases: number; droppedMutating: number } | { ok: false; error: string };
+export type PlanParseResult = { ok: true; plan: TestPlan; droppedEdgeCases: number; droppedMutating: number; droppedOutOfScope: number } | { ok: false; error: string };
 
 export interface SpecTarget {
   caseId: string;
@@ -112,6 +119,7 @@ export interface SpecTarget {
   title: string;
   role: string;
   kind: string;
+  type: TestType;
   steps: string[];
   expected: string;
 }

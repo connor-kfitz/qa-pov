@@ -8,7 +8,7 @@ import { db, schema } from "@/db";
 import { findApp, upsertApp } from "@/db/apps";
 import { loadAppConfig, saveAppConfig, saveNewAppConfig } from "@/lib/app-config";
 import { commitDistances, fetchOrigin, listBranches, localRef } from "@/lib/git";
-import { claudeSteps, environmentDepths, featureHeadRef, findEnvironment, jiraSecretNames, loginNames, loginRoles, modelChoices, newEnvironmentValue, normalizeJiraUrl, parseJiraProjects, parseGates, pausedGate, pickParent, pluralize, retrySteps, runSteps, savedSecretMask, secretEnvNames, slugify, stepLabel } from "@/lib/helpers";
+import { claudeSteps, environmentDepths, featureHeadRef, findEnvironment, inTestScope, jiraSecretNames, loginNames, loginRoles, modelChoices, newEnvironmentValue, normalizeJiraUrl, parseJiraProjects, parseGates, pausedGate, pickParent, pluralize, retrySteps, runSteps, savedSecretMask, secretEnvNames, slugify, stepLabel, testScopeLabel, testTypeLabel } from "@/lib/helpers";
 import { launchRunner } from "@/lib/launch-runner";
 import { checkLogin } from "@/lib/login-check";
 import { editedCaseSchema } from "@/lib/plan-schema";
@@ -18,7 +18,7 @@ import { getRun, updatePlannedCases } from "@/lib/runs";
 import { checkJira, checkJiraProject } from "@/lib/jira";
 import { deleteSecrets, getSecrets, pruneSecrets, saveSecrets } from "@/lib/secrets";
 import { addCaseToSuite, addPassedCases, getSuiteCase, getSuiteOptions, restoreSuiteCase, retireSuiteCase } from "@/lib/suite";
-import type { EnvironmentCandidate, FormState, JiraTestRequest, ParentGuess, ProjectInput, RepoBranches, SuiteCaseOption, TestLoginRequest } from "@/types/dashboard.types";
+import type { EditedCase, EnvironmentCandidate, FormState, JiraTestRequest, ParentGuess, ProjectInput, RepoBranches, SuiteCaseOption, TestLoginRequest } from "@/types/dashboard.types";
 import type { AppConfig, LoginCheckResult, StepModels } from "@/types/shared.types";
 
 const modelField = z.enum(["default", ...modelChoices], "Pick a model for each step.").default("default");
@@ -27,6 +27,7 @@ const startRunSchema = z.object({
   app: z.string().min(1, "Pick a project."),
   scenario: z.enum(schema.scenarioEnum.enumValues),
   depth: z.enum(schema.depthEnum.enumValues).default("base"),
+  testScope: z.enum(schema.testScopeEnum.enumValues).default("both"),
   featureRef: z.string().trim().default(""),
   environment: z.string().trim().min(1, "Pick an environment."),
   targetUrl: z.union([z.literal(""), z.url("The feature URL must be a full URL, like https://my-feature.example.com.")]).default(""),
@@ -75,6 +76,7 @@ export async function startRun(_prev: FormState, formData: FormData): Promise<Fo
       appId: appRow.id,
       scenario: input.scenario,
       depth: input.depth,
+      testScope: input.testScope,
       maxTests: smoke || input.maxTests === "" ? null : input.maxTests,
       models: smoke ? {} : models,
       pauseBefore: smoke ? [] : parseGates(formData.getAll("pauseBefore")),
@@ -254,6 +256,7 @@ const caseFieldNeeds: Record<string, string> = {
   title: "a title",
   role: "a role",
   kind: "a kind",
+  type: "a test type",
   steps: "at least one step",
   expected: "an expected result"
 }
@@ -279,7 +282,9 @@ export async function saveCasePlan(_prev: FormState, formData: FormData): Promis
   const env = findEnvironment(config, found.run.environment);
   const mutating = cases.data.findIndex((testCase) => testCase.mutates);
   if (env?.readOnly && mutating !== -1) return { error: `${env.branch} is read-only, so case ${mutating + 1} can't change data. Untick "Changes data" or delete it.` };
-  const suiteError = checkSuiteLinks(cases.data.map((testCase) => testCase.suiteCaseId), await getSuiteOptions(found.app.id));
+  const outOfScope = cases.data.findIndex((testCase) => !inTestScope(found.run.testScope, testCase.type));
+  if (outOfScope !== -1) return { error: `This run only has ${testScopeLabel(found.run.testScope)}, so case ${outOfScope + 1} can't be a ${testTypeLabel(cases.data[outOfScope].type)}.` };
+  const suiteError = checkSuiteLinks(cases.data, await getSuiteOptions(found.app.id));
   if (suiteError) return { error: suiteError };
 
   const failed = await updatePlannedCases(runId, cases.data);
@@ -290,12 +295,14 @@ export async function saveCasePlan(_prev: FormState, formData: FormData): Promis
   return {}
 }
 
-function checkSuiteLinks(links: (string | null)[], options: SuiteCaseOption[]) {
+function checkSuiteLinks(cases: Pick<EditedCase, "type" | "suiteCaseId">[], options: SuiteCaseOption[]) {
+  const links = cases.map((testCase) => testCase.suiteCaseId);
   for (const [i, link] of links.entries()) {
     if (!link) continue;
     const option = options.find((candidate) => candidate.id === link);
     if (!option) return `Case ${i + 1} points at a suite case that no longer exists. Pick another or "New case".`;
     if (links.indexOf(link) !== i) return `Cases ${links.indexOf(link) + 1} and ${i + 1} both update ${option.key}. Each suite case gets at most one.`;
+    if (option.type !== cases[i].type) return `Case ${i + 1} is a ${testTypeLabel(cases[i].type)} but ${option.key} is a ${testTypeLabel(option.type)}. Pick another suite case or "New case".`;
   }
   return null;
 }

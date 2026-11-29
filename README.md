@@ -76,6 +76,25 @@ A smoke run replays an environment's suite (Prepare → Run → Save) with no
 Claude cost; Repair only runs when started from the run page. Every run starts
 by hand.
 
+## UI and API tests
+
+Every test case is either a UI test (a browser drives the live site) or an API
+test (Playwright's `request` fixture calls the app's HTTP endpoints, no
+browser). Plan tags each case, the tag can be changed at the gate before Write,
+and it carries into the suite, so a suite case keeps one type across versions.
+
+A run's Tests choice (New run form, or `--tests both|ui|api`) limits what it
+covers: Both lets Plan pick per case, UI or API keeps only that type. A smoke
+run with UI or API replays only that part of the suite. Plan only proposes API
+tests for route handlers (such as `app/**/route.ts`); Next.js server actions
+have no stable URL. On a read-only environment API tests may only send GET or
+HEAD.
+
+API specs are named `*.api.<role>.spec.ts` and run in a `<role>-api` Playwright
+project with the role's saved session (including the Vercel bypass cookie), no
+video and no screenshots; the trace records each request and response. Write
+and Repair handle them without a browser.
+
 ## Running
 
 ```bash
@@ -84,6 +103,9 @@ pnpm qa --app synergy-qmp --scenario feature --feature <branch> --env develop --
 
 # Entire-branch run on one environment
 pnpm qa --app synergy-qmp --scenario codebase --env develop --max 10
+
+# API tests only for a feature
+pnpm qa --app synergy-qmp --scenario feature --feature <branch> --env develop --tests api
 
 # Smoke run: replay the develop suite
 pnpm qa --app synergy-qmp --scenario smoke --env develop
@@ -118,7 +140,7 @@ step that failed or any earlier one.
 | `src/runner/cli.ts` | Run orchestrator: prepare → plan → write → run → repair → save |
 | `src/runner/claude.ts` | `claude -p` wrapper |
 | `playwright/auth.setup.ts` | Signs in once per role, saves to `.auth/<slug>/<environment>/<role>.json` |
-| `runs/<run id>/` | Generated specs (`*.<role>.spec.ts`), report, results (gitignored) |
+| `runs/<run id>/` | Generated specs (`*.<role>.spec.ts`, `*.api.<role>.spec.ts`), report, results (gitignored) |
 
 Claude never sees passwords: prompts name a role ("as admin") and specs load
 the saved session for that role.

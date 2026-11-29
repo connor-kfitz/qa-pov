@@ -7,7 +7,7 @@ import { PageHeader, Section, Skeleton, panelClass } from "@/components/page-hea
 import { CaseStatusBadge } from "@/components/status-badge";
 import { SuiteCaseRetireForm } from "@/components/suite-forms";
 import { suiteStateClasses } from "@/components/suite-overview";
-import { formatDateTime, formatDuration, pluralize, scenarioTitle, shortId, shortSha, suiteStateLabel } from "@/lib/helpers";
+import { formatDateTime, formatDuration, pluralize, scenarioTitle, shortId, shortSha, suiteStateLabel, testTypeLabel } from "@/lib/helpers";
 import { loadAppConfig } from "@/lib/app-config";
 import { getProject } from "@/lib/projects";
 import { getSuiteCaseDetail } from "@/lib/suite";
@@ -39,7 +39,7 @@ async function SuiteCaseView({ params }: { params: Promise<{ slug: string; numbe
   const { project, detail } = loaded;
   const { suiteCase, key, versions, results, environments } = detail;
   const latest = versions[0];
-  const meta = [`as ${latest.role}`, latest.kind === "edge" ? "edge case" : "base case", latest.mutates ? "changes data" : "read-only", pluralize(versions.length, "version"), `added ${formatDateTime(suiteCase.createdAt)}`].join(" · ");
+  const meta = [testTypeLabel(latest.type), `as ${latest.role}`, latest.kind === "edge" ? "edge case" : "base case", latest.mutates ? "changes data" : "read-only", pluralize(versions.length, "version"), `added ${formatDateTime(suiteCase.createdAt)}`].join(" · ");
 
   return (
     <>

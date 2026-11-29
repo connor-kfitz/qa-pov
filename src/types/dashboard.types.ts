@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import type { z } from "zod";
 import type { editedCaseSchema } from "@/lib/plan-schema";
 import type { newEnvironmentSchema, projectInputSchema } from "@/lib/project-input";
-import type { App, AppConfig, ClaudeStep, Depth, GateStep, Run, RunStatus, Scenario, StepModels, SuiteCase, SuiteCaseState, SuiteTest, TestCase } from "@/types/shared.types";
+import type { App, AppConfig, ClaudeStep, Depth, GateStep, Run, RunStatus, Scenario, StepModels, SuiteCase, SuiteCaseState, SuiteTest, TestCase, TestType } from "@/types/shared.types";
 
 export interface FormState {
   error?: string;
@@ -54,6 +54,7 @@ export interface SuiteCaseOption {
   key: string;
   title: string;
   role: string;
+  type: TestType;
   retiredAtCommit: string | null;
 }
 
@@ -329,6 +330,7 @@ export interface CaseDraft {
   title: string;
   role: string;
   kind: "base" | "edge";
+  type: TestType;
   mutates: boolean;
   suiteCaseId: string | null;
   steps: string;

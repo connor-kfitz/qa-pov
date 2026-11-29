@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import type { apps, artifacts, claudeCalls, depthEnum, projectSecrets, runs, scenarioEnum, suiteCases, suiteTests, testCases } from "@/db/schema";
+import type { apps, artifacts, claudeCalls, depthEnum, projectSecrets, runs, scenarioEnum, suiteCases, suiteTests, testCases, testScopeEnum, testTypeEnum } from "@/db/schema";
 import type { appConfigSchema, environmentSchema, loginNamesSchema, roleSchema } from "@/lib/app-config";
 
 export type App = typeof apps.$inferSelect;
@@ -13,6 +13,8 @@ export type SuiteTest = typeof suiteTests.$inferSelect;
 
 export type Scenario = (typeof scenarioEnum.enumValues)[number];
 export type Depth = (typeof depthEnum.enumValues)[number];
+export type TestType = (typeof testTypeEnum.enumValues)[number];
+export type TestScope = (typeof testScopeEnum.enumValues)[number];
 export type RunStatus = Run["status"];
 export type RunScope = Pick<Run, "scenario" | "featureRef" | "environment">;
 export type CaseStatus = TestCase["status"];

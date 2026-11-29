@@ -6,7 +6,7 @@ import { buttonClass } from "@/components/page-header";
 import { EnvironmentDialog } from "@/components/environment-dialog";
 import { RefCombobox } from "@/components/ref-combobox";
 import { detectParent, startRun } from "@/app/actions";
-import { claudeSteps, defaultMaxTests, defaultStepModels, draftFromForm, estimateRun, formatCost, modelChoices, modelLabel, newEnvironmentValue, pluralize, stepLabel } from "@/lib/helpers";
+import { claudeSteps, defaultMaxTests, defaultStepModels, draftFromForm, estimateRun, formatCost, modelChoices, modelLabel, newEnvironmentValue, pluralize, stepLabel, testScopeDetail, testScopeLabel, testScopes } from "@/lib/helpers";
 import type { AppOption, EnvironmentDraft, FormState, ParentGuess, RunCostSample, RunDraft, RunEstimate } from "@/types/dashboard.types";
 import type { Scenario } from "@/types/shared.types";
 
@@ -41,6 +41,15 @@ export function NewRunForm({ apps, initialApp, initialScenario, initialEnvironme
           <Choice name="scenario" value="codebase" checked={scenario === "codebase"} onChange={() => setScenario("codebase")} title="Entire branch" detail="All code on one environment. Core flows first."/>
           <Choice name="scenario" value="feature" checked={scenario === "feature"} onChange={() => setScenario("feature")} title="A feature" detail="A branch, PR or commit range, tested on its parent environment."/>
           <Choice name="scenario" value="smoke" checked={scenario === "smoke"} onChange={() => setScenario("smoke")} title="Smoke" detail="Replay the suite tests merged into one environment. No Claude cost."/>
+        </div>
+      </fieldset>
+
+      <fieldset className="flex flex-col gap-2">
+        <legend className="mb-2 text-sm font-medium">Tests</legend>
+        <div className="grid gap-3 sm:grid-cols-3">
+          {testScopes.map((scope) => (
+            <Choice key={scope} name="testScope" value={scope} defaultChecked={scope === "both"} title={testScopeLabel(scope)} detail={testScopeDetail(scope, scenario)}/>
+          ))}
         </div>
       </fieldset>
 

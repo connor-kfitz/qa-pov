@@ -8,7 +8,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { upsertApp } from "@/db/apps";
 import { loadAppConfig } from "@/lib/app-config";
-import { claudeSteps, defaultFeatureParent, defaultStepModels, findEnvironment, gateSteps, gatesLabel, modelChoices, parseGates, runSteps, secretEnvNames, stepLabel } from "@/lib/helpers";
+import { claudeSteps, defaultFeatureParent, defaultStepModels, findEnvironment, gateSteps, gatesLabel, modelChoices, parseGates, runSteps, secretEnvNames, stepLabel, testScopeLabel } from "@/lib/helpers";
 import { snapshotDir } from "@/lib/run-files";
 import { acquireRunLock, launchNextQueuedRun, releaseRunLock, requeueRun } from "@/lib/run-queue";
 import { getSecrets } from "@/lib/secrets";
@@ -21,7 +21,7 @@ import { save } from "@/runner/save";
 import { prepareSmoke } from "@/runner/smoke";
 import { write } from "@/runner/write";
 import type { RunContext } from "@/types/runner.types";
-import type { Depth, GateStep, ModelChoice, Run, RunStatus, Scenario, StepModels } from "@/types/shared.types";
+import type { Depth, GateStep, ModelChoice, Run, RunStatus, Scenario, StepModels, TestScope } from "@/types/shared.types";
 
 const { values } = parseArgs({
   options: {
@@ -29,6 +29,7 @@ const { values } = parseArgs({
     app: { type: "string" },
     scenario: { type: "string", default: "feature" },
     depth: { type: "string", default: "base" },
+    tests: { type: "string", default: "both" },
     max: { type: "string" },
     feature: { type: "string" },
     env: { type: "string" },
@@ -80,8 +81,10 @@ async function createRun() {
   if (!values.app) throw new Error("--app is required");
   const scenario = values.scenario as Scenario;
   const depth = values.depth as Depth;
+  const testScope = values.tests as TestScope;
   if (!schema.scenarioEnum.enumValues.includes(scenario)) throw new Error("--scenario must be codebase, feature or smoke");
   if (!schema.depthEnum.enumValues.includes(depth)) throw new Error("--depth must be base or base_edge");
+  if (!schema.testScopeEnum.enumValues.includes(testScope)) throw new Error("--tests must be both, ui or api");
   if (scenario === "feature" && !values.feature) throw new Error("--feature <branch|PR|range> is required for a feature run");
 
   const models = parseModelFlags();
@@ -96,6 +99,7 @@ async function createRun() {
       appId: appRow.id,
       scenario,
       depth,
+      testScope,
       maxTests: values.max ? Number(values.max) : null,
       models: scenario === "smoke" ? {} : models,
       pauseBefore: scenario === "smoke" ? [] : parsePauseFlag(app.pauseBefore ?? []),
@@ -175,7 +179,7 @@ async function loadContext(runDir: string): Promise<RunContext | null> {
 async function execute(run: Run, from: RunStatus, finish: () => Promise<void>) {
   const runDir = path.resolve("runs", run.id);
   await mkdir(path.join(runDir, "tests"), { recursive: true });
-  console.log(`Run ${run.id} started (${run.scenario}, ${run.depth}${from === "preparing" ? "" : `, from ${from}`}, pauses before: ${gatesLabel(run.pauseBefore)}) → ${runDir}`);
+  console.log(`Run ${run.id} started (${run.scenario}, ${run.depth}, ${testScopeLabel(run.testScope)}${from === "preparing" ? "" : `, from ${from}`}, pauses before: ${gatesLabel(run.pauseBefore)}) → ${runDir}`);
 
   const updateWhileActive = (values: Partial<typeof schema.runs.$inferInsert>) =>
     db

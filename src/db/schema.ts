@@ -6,6 +6,8 @@ export const scenarioEnum = pgEnum("scenario", ["codebase", "feature", "smoke"])
 export const depthEnum = pgEnum("depth", ["base", "base_edge"]);
 export const runStatusEnum = pgEnum("run_status", ["queued", "preparing", "planning", "writing", "running", "repairing", "saving", "paused", "done", "failed", "blocked", "cancelled"]);
 export const caseKindEnum = pgEnum("case_kind", ["base", "edge"]);
+export const testTypeEnum = pgEnum("test_type", ["ui", "api"]);
+export const testScopeEnum = pgEnum("test_scope", ["both", "ui", "api"]);
 export const caseStatusEnum = pgEnum("case_status", ["planned", "written", "passed", "failed", "flaky", "skipped"]);
 export const verdictEnum = pgEnum("verdict", ["app_bug", "bad_test", "env_problem"]);
 export const artifactTypeEnum = pgEnum("artifact_type", ["video", "screenshot", "trace", "log"]);
@@ -36,6 +38,7 @@ export const runs = pgTable("runs", {
   appId: uuid("app_id").notNull().references(() => apps.id),
   scenario: scenarioEnum("scenario").notNull(),
   depth: depthEnum("depth").notNull().default("base"),
+  testScope: testScopeEnum("test_scope").notNull().default("both"),
   maxTests: integer("max_tests"),
   foundCases: integer("found_cases"),
   models: jsonb("models").$type<StepModels>().notNull().default({}),
@@ -66,6 +69,7 @@ export const testCases = pgTable("test_cases", {
   title: text("title").notNull(),
   role: text("role").notNull(),
   kind: caseKindEnum("kind").notNull(),
+  type: testTypeEnum("type").notNull().default("ui"),
   steps: jsonb("steps").$type<string[]>().notNull(),
   expected: text("expected").notNull(),
   specPath: text("spec_path"),
@@ -95,6 +99,7 @@ export const suiteTests = pgTable("suite_tests", {
   title: text("title").notNull(),
   role: text("role").notNull(),
   kind: caseKindEnum("kind").notNull(),
+  type: testTypeEnum("type").notNull().default("ui"),
   steps: jsonb("steps").$type<string[]>().notNull(),
   expected: text("expected").notNull(),
   spec: text("spec").notNull(),

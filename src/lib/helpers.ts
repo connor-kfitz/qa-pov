@@ -2,8 +2,8 @@ import { caseStatusEnum } from "@/db/schema";
 import type { ZodType } from "zod";
 import { testPlanSchema } from "@/lib/plan-schema";
 import type { CaseDraft, CommitOption, DiffLine, EditedCase, NavBranch, NavLocation, NavRun, ProjectRun, RefSuggestion, RunCostSample, RunDraft, RunEstimate, RunGroup, StepCosts, StepState, SuiteCaseOption } from "@/types/dashboard.types";
-import type { CriterionAnswer, PlanParseOptions, PlanParseResult, PlaywrightReport, ReportSuite, ReportedTest, TestPlan } from "@/types/runner.types";
-import type { AppConfig, CaseCounts, ClaudeCall, ClaudeStep, EnvironmentConfig, GateStep, LoginNames, ModelChoice, Run, RunScope, RunStatus, Scenario, StepModels, CriterionStatus, JiraConnection, JiraIssue, PullRequestInfo, SuiteCase, SuiteCaseState, SuiteSelection, SuiteState, SuiteTest, TestCase, TreeEnvironment } from "@/types/shared.types";
+import type { CriterionAnswer, PlanParseOptions, PlanParseResult, PlaywrightReport, ReportSuite, ReportedTest, SuiteCaseIdentity, TestPlan } from "@/types/runner.types";
+import type { AppConfig, CaseCounts, ClaudeCall, ClaudeStep, EnvironmentConfig, GateStep, LoginNames, ModelChoice, Run, RunScope, RunStatus, Scenario, StepModels, CriterionStatus, JiraConnection, JiraIssue, PullRequestInfo, SuiteCase, SuiteCaseState, SuiteSelection, SuiteState, SuiteTest, TestCase, TestScope, TestType, TreeEnvironment } from "@/types/shared.types";
 
 export const runSteps = ["preparing", "planning", "writing", "running", "repairing", "saving"] as const satisfies RunStatus[];
 export const smokeSteps = ["preparing", "running", "repairing", "saving"] as const satisfies RunStatus[];
@@ -12,6 +12,7 @@ export const gateSteps = ["planning", "writing", "running", "repairing", "saving
 export const modelChoices = ["opus", "sonnet", "haiku"] as const satisfies ModelChoice[];
 export const defaultStepModels: StepModels = { planning: "opus", writing: "sonnet", repairing: "opus" }
 export const defaultMaxTests = 25;
+export const testScopes = ["both", "ui", "api"] as const satisfies TestScope[];
 
 const modelLabels: Record<ModelChoice, string> = {
   opus: "Opus",
@@ -29,6 +30,12 @@ const stepLabels: Record<(typeof runSteps)[number], string> = {
 }
 
 const activeStatuses: RunStatus[] = ["queued", ...runSteps];
+
+const testScopeLabels: Record<TestScope, string> = {
+  both: "UI + API tests",
+  ui: "UI tests",
+  api: "API tests"
+}
 
 export const sidebarWidths = { min: 200, max: 480, initial: 256 }
 export const sidebarWidthKey = "qa-pov:sidebar-width";
@@ -86,11 +93,11 @@ export function pausedGate(run: Run) {
 }
 
 export function caseDrafts(cases: TestCase[]): CaseDraft[] {
-  return cases.map((testCase) => ({ key: testCase.id, id: testCase.id, title: testCase.title, role: testCase.role, kind: testCase.kind, mutates: testCase.mutates, suiteCaseId: testCase.suiteCaseId, steps: testCase.steps.join("\n"), expected: testCase.expected }));
+  return cases.map((testCase) => ({ key: testCase.id, id: testCase.id, title: testCase.title, role: testCase.role, kind: testCase.kind, type: testCase.type, mutates: testCase.mutates, suiteCaseId: testCase.suiteCaseId, steps: testCase.steps.join("\n"), expected: testCase.expected }));
 }
 
 export function draftToCase(draft: CaseDraft): EditedCase {
-  return { ...(draft.id && { id: draft.id }), title: draft.title.trim(), role: draft.role, kind: draft.kind, mutates: draft.mutates, suiteCaseId: draft.suiteCaseId, steps: splitSteps(draft.steps), expected: draft.expected.trim() }
+  return { ...(draft.id && { id: draft.id }), title: draft.title.trim(), role: draft.role, kind: draft.kind, type: draft.type, mutates: draft.mutates, suiteCaseId: draft.suiteCaseId, steps: splitSteps(draft.steps), expected: draft.expected.trim() }
 }
 
 const gatePrompts: Record<GateStep, string> = {
@@ -361,6 +368,28 @@ export function scenarioDetail(run: Run) {
   return entireBranchLabel(run);
 }
 
+export function testScopeLabel(scope: TestScope) {
+  return testScopeLabels[scope];
+}
+
+const testScopeDetails: Record<TestScope, [string, string]> = {
+  both: ["Plan picks per case: browser tests for pages and flows, API tests for endpoints.", "Replays every suite test."],
+  ui: ["Browser tests only.", "Replays only the browser tests."],
+  api: ["Tests that call the app's HTTP endpoints. No browser.", "Replays only the API tests."]
+}
+
+export function testScopeDetail(scope: TestScope, scenario: Scenario) {
+  return testScopeDetails[scope][scenario === "smoke" ? 1 : 0];
+}
+
+export function testTypeLabel(type: TestType) {
+  return type === "api" ? "API test" : "UI test";
+}
+
+export function inTestScope(scope: TestScope, type: TestType) {
+  return scope === "both" || scope === type;
+}
+
 export function depthLabel(depth: Run["depth"]) {
   return depth === "base" ? "Base cases" : "Base + edge cases";
 }
@@ -596,7 +625,7 @@ export function latestVersion(versions: SuiteTest[]) {
 export function suiteCaseOptions(cases: SuiteCase[], versions: SuiteTest[]): SuiteCaseOption[] {
   return cases.flatMap((suiteCase) => {
     const latest = latestVersion(versions.filter((version) => version.caseId === suiteCase.id));
-    return latest ? [{ id: suiteCase.id, number: suiteCase.number, key: suiteCaseKey(suiteCase.number), title: latest.title, role: latest.role, retiredAtCommit: suiteCase.retiredAtCommit }] : [];
+    return latest ? [{ id: suiteCase.id, number: suiteCase.number, key: suiteCaseKey(suiteCase.number), title: latest.title, role: latest.role, type: latest.type, retiredAtCommit: suiteCase.retiredAtCommit }] : [];
   });
 }
 
@@ -648,8 +677,12 @@ export function suiteStateLabel(state: SuiteState) {
   return suiteStateLabels[state];
 }
 
-export function specFileName(index: number, title: string, role: string) {
-  return `${String(index + 1).padStart(2, "0")}-${slugify(title).slice(0, 50)}.${role}.spec.ts`;
+export function specFileName(index: number, title: string, role: string, type: TestType) {
+  return `${String(index + 1).padStart(2, "0")}-${slugify(title).slice(0, 50)}${type === "api" ? ".api" : ""}.${role}.spec.ts`;
+}
+
+export function playwrightProject(role: string, type: TestType) {
+  return type === "api" ? `${role}-api` : role;
 }
 
 export function navLinkClass(active: boolean) {
@@ -668,7 +701,7 @@ export function truncate(text: string, maxChars: number) {
   return text.length <= maxChars ? { text, truncated: false } : { text: text.slice(0, maxChars), truncated: true }
 }
 
-export function parsePlan(answer: string, { roles, depth, readOnly, suiteRoles = new Map(), needsCriteria = false }: PlanParseOptions): PlanParseResult {
+export function parsePlan(answer: string, { roles, depth, scope, readOnly, suiteCases = new Map(), needsCriteria = false }: PlanParseOptions): PlanParseResult {
   let json: unknown;
   try {
     json = extractJson(answer);
@@ -682,17 +715,19 @@ export function parsePlan(answer: string, { roles, depth, readOnly, suiteRoles =
   const unknownRoles = [...new Set(parsed.data.cases.map((testCase) => testCase.role).filter((role) => !roles.includes(role)))];
   if (unknownRoles.length > 0) return { ok: false, error: `Unknown role(s) ${unknownRoles.join(", ")}; use one of ${roles.join(", ")}` }
 
-  const suiteError = checkSuiteKeys(parsed.data.cases, suiteRoles);
+  const suiteError = checkSuiteKeys(parsed.data.cases, suiteCases);
   if (suiteError) return { ok: false, error: suiteError }
 
   const criteriaError = checkCriteria(parsed.data.criteria, parsed.data.cases.length, needsCriteria);
   if (criteriaError) return { ok: false, error: criteriaError }
 
-  const byDepth = depth === "base" ? parsed.data.cases.filter((testCase) => testCase.kind === "base") : parsed.data.cases;
+  const inScope = parsed.data.cases.filter((testCase) => inTestScope(scope, testCase.type));
+  if (inScope.length === 0) return { ok: false, error: `The plan has no ${testScopeLabel(scope)}; this run only takes cases with "type": "${scope}"` }
+  const byDepth = depth === "base" ? inScope.filter((testCase) => testCase.kind === "base") : inScope;
   const cases = readOnly ? byDepth.filter((testCase) => !testCase.mutates) : byDepth;
   if (cases.length === 0) return { ok: false, error: readOnly ? "The plan has no read-only cases; this environment can't run tests that change data" : "The plan has no usable cases" }
   const kept = cases.map((testCase) => parsed.data.cases.indexOf(testCase) + 1);
-  return { ok: true, plan: { cases, criteria: keepCriteriaCases(parsed.data.criteria, kept) }, droppedEdgeCases: parsed.data.cases.length - byDepth.length, droppedMutating: byDepth.length - cases.length }
+  return { ok: true, plan: { cases, criteria: keepCriteriaCases(parsed.data.criteria, kept) }, droppedOutOfScope: parsed.data.cases.length - inScope.length, droppedEdgeCases: inScope.length - byDepth.length, droppedMutating: byDepth.length - cases.length }
 }
 
 function checkCriteria(criteria: CriterionAnswer[], caseCount: number, needed: boolean) {
@@ -747,13 +782,16 @@ export function buildRequirementsText(pullRequest: PullRequestInfo | null, paste
   return truncate(sections.join("\n\n"), maxRequirementChars).text;
 }
 
-function checkSuiteKeys(cases: TestPlan["cases"], suiteRoles: Map<string, string>) {
+function checkSuiteKeys(cases: TestPlan["cases"], suiteCases: Map<string, SuiteCaseIdentity>) {
   const linked = cases.filter((testCase) => testCase.suiteCase);
-  const unknown = [...new Set(linked.map((testCase) => testCase.suiteCase!).filter((key) => !suiteRoles.has(key)))];
+  const unknown = [...new Set(linked.map((testCase) => testCase.suiteCase!).filter((key) => !suiteCases.has(key)))];
   if (unknown.length > 0) return `Unknown suite case key(s) ${unknown.join(", ")}; use a key from the suite list or leave "suiteCase" out`;
 
-  const wrongRole = linked.find((testCase) => suiteRoles.get(testCase.suiteCase!) !== testCase.role);
-  if (wrongRole) return `"${wrongRole.title}" updates ${wrongRole.suiteCase}, which runs as ${suiteRoles.get(wrongRole.suiteCase!)}; keep that role or leave "suiteCase" out`;
+  const wrongRole = linked.find((testCase) => suiteCases.get(testCase.suiteCase!)!.role !== testCase.role);
+  if (wrongRole) return `"${wrongRole.title}" updates ${wrongRole.suiteCase}, which runs as ${suiteCases.get(wrongRole.suiteCase!)!.role}; keep that role or leave "suiteCase" out`;
+
+  const wrongType = linked.find((testCase) => suiteCases.get(testCase.suiteCase!)!.type !== testCase.type);
+  if (wrongType) return `"${wrongType.title}" updates ${wrongType.suiteCase}, which is a ${testTypeLabel(suiteCases.get(wrongType.suiteCase!)!.type)}; keep its "type" or leave "suiteCase" out`;
 
   const keys = linked.map((testCase) => testCase.suiteCase!);
   const repeated = keys.find((key, i) => keys.indexOf(key) !== i);

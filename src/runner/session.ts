@@ -27,8 +27,8 @@ export async function writeBrowserConfig(dir: string, { app, env }: Pick<StepInp
   return file;
 }
 
-export function verifyCommand(role: string, outputDir?: string) {
-  const command = `npx playwright test -c ${toPosix(path.resolve("playwright.config.ts"))} --project ${role} --no-deps --reporter=list`;
+export function verifyCommand(project: string, outputDir?: string) {
+  const command = `npx playwright test -c ${toPosix(path.resolve("playwright.config.ts"))} --project ${project} --no-deps --reporter=list`;
   return outputDir ? `${command} --output ${toPosix(outputDir)}` : command;
 }
 

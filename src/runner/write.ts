@@ -4,12 +4,12 @@ import { existsSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { asc, eq } from "drizzle-orm";
 import { db, schema } from "@/db";
-import { parseAnswer, pluralize, specFileName } from "@/lib/helpers";
+import { parseAnswer, playwrightProject, pluralize, specFileName } from "@/lib/helpers";
 import { writeReportSchema } from "@/lib/plan-schema";
 import { toRunRelativePath } from "@/lib/run-files";
 import { askClaude } from "@/runner/claude";
 import { runPlaywright } from "@/runner/playwright";
-import { buildWritePrompt } from "@/runner/prompts";
+import { buildApiWritePrompt, buildWritePrompt } from "@/runner/prompts";
 import { fixtureImport, runnerEnv, sessionAllowedTools, sessionTools, signInEnv, verifyCommand, writeBrowserConfig } from "@/runner/session";
 import type { RunContext, SpecTarget, StepInput, WriteReport } from "@/types/runner.types";
 
@@ -31,36 +31,41 @@ export async function write(input: StepInput, context: RunContext | null) {
 
   const targets: SpecTarget[] = cases.map((testCase, i) => ({
     caseId: testCase.id,
-    file: specFileName(i, testCase.title, testCase.role),
+    file: specFileName(i, testCase.title, testCase.role, testCase.type),
     title: testCase.title,
     role: testCase.role,
     kind: testCase.kind,
+    type: testCase.type,
     steps: testCase.steps,
     expected: testCase.expected
   }));
 
   const codeDir = context && existsSync(context.codeDir) ? context.codeDir : null;
 
-  for (const role of [...new Set(targets.map((target) => target.role))]) {
-    const group = targets.filter((target) => target.role === role);
-    const mcpConfig = await writeBrowserConfig(writeDir, input, role);
-    const prompt = buildWritePrompt(run, app, { baseUrl, readOnly: environment.readOnly }, role, group, codeDir ? context : null, { fixtureImport: fixtureImport(testsDir), verifyCommand: verifyCommand(role) });
-    await writeFile(path.join(writeDir, `prompt-${role}.md`), prompt);
+  for (const project of [...new Set(targets.map((target) => playwrightProject(target.role, target.type)))]) {
+    const group = targets.filter((target) => playwrightProject(target.role, target.type) === project);
+    const { role, type } = group[0];
+    const api = type === "api";
+    const paths = { fixtureImport: fixtureImport(testsDir), verifyCommand: verifyCommand(project) }
+    const buildPrompt = api ? buildApiWritePrompt : buildWritePrompt;
+    const prompt = buildPrompt(run, app, { baseUrl, readOnly: environment.readOnly }, role, group, codeDir ? context : null, paths);
+    await writeFile(path.join(writeDir, `prompt-${project}.md`), prompt);
 
-    console.log(`Writing ${group.length} ${role} tests`);
-    const result = await askClaude({ runId: run.id, step: "writing", label: `${role}: ${pluralize(group.length, "test")}` }, prompt, {
+    const noun = api ? "API test" : "test";
+    console.log(`Writing ${pluralize(group.length, `${role} ${noun}`)}`);
+    const result = await askClaude({ runId: run.id, step: "writing", label: `${role}: ${pluralize(group.length, noun)}` }, prompt, {
       cwd: testsDir,
       tools: sessionTools,
       allowedTools: sessionAllowedTools,
       permissionMode: "acceptEdits",
       addDirs: codeDir ? [codeDir] : [],
-      mcpConfig,
+      mcpConfig: api ? undefined : await writeBrowserConfig(writeDir, input, role),
       env,
       timeoutMs: writeTimeoutMs,
       model: run.models.writing
     });
-    await writeFile(path.join(writeDir, `answer-${role}.md`), result.text);
-    console.log(`Wrote ${role} tests: ${Math.round((result.durationMs ?? 0) / 1000)}s, $${(result.costUsd ?? 0).toFixed(2)}`);
+    await writeFile(path.join(writeDir, `answer-${project}.md`), result.text);
+    console.log(`Wrote ${role} ${noun}s: ${Math.round((result.durationMs ?? 0) / 1000)}s, $${(result.costUsd ?? 0).toFixed(2)}`);
 
     await recordWritten(group, testsDir, parseAnswer(result.text, writeReportSchema));
   }

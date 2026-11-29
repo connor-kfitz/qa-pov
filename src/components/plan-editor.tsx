@@ -4,22 +4,25 @@ import { useActionState, useState } from "react";
 import { saveCasePlan } from "@/app/actions";
 import { Field, FormError, Select, inputClass } from "@/components/form";
 import { buttonClass, secondaryButtonClass } from "@/components/page-header";
-import { caseDrafts, draftToCase, pluralize, suiteCaseOptionLabel } from "@/lib/helpers";
+import { caseDrafts, draftToCase, inTestScope, pluralize, suiteCaseOptionLabel, testTypeLabel } from "@/lib/helpers";
 import type { CaseDraft, FormState, SuiteCaseOption } from "@/types/dashboard.types";
-import type { TestCase } from "@/types/shared.types";
+import type { TestCase, TestScope, TestType } from "@/types/shared.types";
 
-export function PlanEditor({ runId, cases, roles, readOnly, suiteCases }: { runId: string; cases: TestCase[]; roles: string[]; readOnly: boolean; suiteCases: SuiteCaseOption[] }) {
+const testTypes: TestType[] = ["ui", "api"];
+
+export function PlanEditor({ runId, cases, roles, readOnly, scope, suiteCases }: { runId: string; cases: TestCase[]; roles: string[]; readOnly: boolean; scope: TestScope; suiteCases: SuiteCaseOption[] }) {
   const [state, formAction, pending] = useActionState<FormState, FormData>(saveCasePlan, {});
   const saved = caseDrafts(cases);
   const [drafts, setDrafts] = useState<CaseDraft[]>(saved);
   const [nextKey, setNextKey] = useState(0);
   const edited = drafts.map(draftToCase);
   const dirty = JSON.stringify(edited) !== JSON.stringify(saved.map(draftToCase));
+  const allowedTypes = testTypes.filter((type) => inTestScope(scope, type));
 
   const update = (key: string, patch: Partial<CaseDraft>) => setDrafts(drafts.map((draft) => (draft.key === key ? { ...draft, ...patch } : draft)));
   const remove = (key: string) => setDrafts(drafts.filter((draft) => draft.key !== key));
   const add = () => {
-    setDrafts([...drafts, { key: `new-${nextKey}`, title: "", role: roles[0] ?? "", kind: "base", mutates: !readOnly, suiteCaseId: null, steps: "", expected: "" }]);
+    setDrafts([...drafts, { key: `new-${nextKey}`, title: "", role: roles[0] ?? "", kind: "base", type: allowedTypes[0], mutates: !readOnly, suiteCaseId: null, steps: "", expected: "" }]);
     setNextKey(nextKey + 1);
   }
 
@@ -34,7 +37,7 @@ export function PlanEditor({ runId, cases, roles, readOnly, suiteCases }: { runI
         <div key={draft.key} className="flex flex-col gap-3 rounded-lg border p-4">
           <div className="flex items-start gap-3">
             <span className="pt-2 text-xs text-muted tabular-nums">{String(i + 1).padStart(2, "0")}</span>
-            <div className="grid flex-1 gap-3 sm:grid-cols-[1fr_9rem_9rem]">
+            <div className="grid flex-1 gap-3 sm:grid-cols-[1fr_9rem_9rem_9rem]">
               <Field label="Title" htmlFor={`title-${draft.key}`}>
                 <input id={`title-${draft.key}`} value={draft.title} onChange={(event) => update(draft.key, { title: event.target.value })} className={inputClass}/>
               </Field>
@@ -54,6 +57,15 @@ export function PlanEditor({ runId, cases, roles, readOnly, suiteCases }: { runI
                   <option value="edge">Edge case</option>
                 </Select>
               </Field>
+              <Field label="Type" htmlFor={`type-${draft.key}`}>
+                <Select id={`type-${draft.key}`} value={draft.type} disabled={allowedTypes.length === 1} onChange={(event) => update(draft.key, { type: event.target.value === "api" ? "api" : "ui" })}>
+                  {testTypes.filter((type) => allowedTypes.includes(type) || type === draft.type).map((type) => (
+                    <option key={type} value={type}>
+                      {testTypeLabel(type)}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
             </div>
           </div>
           <div className="grid gap-3 pl-8 sm:grid-cols-2">
@@ -71,7 +83,7 @@ export function PlanEditor({ runId, cases, roles, readOnly, suiteCases }: { runI
                   Suite case
                   <Select value={draft.suiteCaseId ?? ""} onChange={(event) => update(draft.key, { suiteCaseId: event.target.value || null })} className="w-64 py-1 text-xs">
                     <option value="">New case</option>
-                    {suiteCases.map((option) => (
+                    {suiteCases.filter((option) => option.type === draft.type).map((option) => (
                       <option key={option.id} value={option.id}>
                         Updates {suiteCaseOptionLabel(option)}
                       </option>

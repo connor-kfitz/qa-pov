@@ -7,7 +7,7 @@ import { PageHeader, Section, Skeleton } from "@/components/page-header";
 import { Pager } from "@/components/pager";
 import { CaseStatusBadge, VerdictBadge, verdictDescriptions } from "@/components/status-badge";
 import { SuitePanel } from "@/components/suite-forms";
-import { formatDuration, isActive, parseDiff, pluralize, scenarioTitle, shortId } from "@/lib/helpers";
+import { formatDuration, isActive, parseDiff, pluralize, scenarioTitle, shortId, testTypeLabel } from "@/lib/helpers";
 import { readRunFile, repairDiffPath } from "@/lib/run-files";
 import { getCase, getRun, listCases } from "@/lib/runs";
 import { getSuitePanel } from "@/lib/suite";
@@ -41,7 +41,7 @@ async function TestDetail({ params }: { params: Promise<{ slug: string; id: stri
   const videos = artifacts.filter((artifact) => artifact.type === "video");
   const screenshots = artifacts.filter((artifact) => artifact.type === "screenshot");
   const traces = artifacts.filter((artifact) => artifact.type === "trace");
-  const meta = [`as ${testCase.role}`, testCase.kind === "edge" ? "edge case" : "base case", testCase.mutates ? "changes data" : "read-only", testCase.durationMs !== null ? formatDuration(testCase.durationMs) : null].filter(Boolean).join(" · ");
+  const meta = [testTypeLabel(testCase.type), `as ${testCase.role}`, testCase.kind === "edge" ? "edge case" : "base case", testCase.mutates ? "changes data" : "read-only", testCase.durationMs !== null ? formatDuration(testCase.durationMs) : null].filter(Boolean).join(" · ");
 
   return (
     <>
