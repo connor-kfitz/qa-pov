@@ -530,6 +530,10 @@ export function suiteCaseOptions(cases: SuiteCase[], versions: SuiteTest[]): Sui
   });
 }
 
+export function outageSuspected(failed: number, ran: number) {
+  return ran > 0 && failed / ran > 0.5;
+}
+
 export function suiteEnvironmentHref(slug: string, branch: string) {
   return `/projects/${slug}/suite?env=${encodeURIComponent(branch)}`;
 }

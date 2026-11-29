@@ -1,15 +1,15 @@
 import path from "node:path";
 
 import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { and, asc, eq, isNotNull } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { diffFiles } from "@/lib/git";
-import { flattenReport, parseAnswer, pluralize, toPosix, truncate } from "@/lib/helpers";
+import { flattenReport, outageSuspected, parseAnswer, pluralize, toPosix, truncate } from "@/lib/helpers";
 import { playwrightReportSchema, repairReportSchema } from "@/lib/plan-schema";
 import { repairDiffPath } from "@/lib/run-files";
 import { askClaude } from "@/runner/claude";
 import { runPlaywright } from "@/runner/playwright";
-import { EnvProblemError } from "@/runner/prepare";
+import { EnvProblemError, checkEnv } from "@/runner/prepare";
 import { buildRepairPrompt } from "@/runner/prompts";
 import { replaceArtifacts } from "@/runner/run";
 import { fixtureImport, runnerEnv, sessionAllowedTools, sessionTools, verifyCommand, writeBrowserConfig } from "@/runner/session";
@@ -18,6 +18,19 @@ import type { RepairReport, RepairTarget, ReportedTest, StepInput } from "@/type
 const repairTimeoutMs = 30 * 60_000;
 const maxErrorChars = 4000;
 const evidenceNames = ["screenshot", "error-context"];
+
+async function guardOutage(input: StepInput, failed: number) {
+  const ran = await db.select({ id: schema.testCases.id }).from(schema.testCases).where(and(eq(schema.testCases.runId, input.run.id), inArray(schema.testCases.status, ["passed", "failed", "flaky"])));
+  if (!outageSuspected(failed, ran.length)) return;
+
+  console.log(`${failed} of ${ran.length} tests failed; checking ${input.baseUrl} is up before Repair`);
+  try {
+    await checkEnv(input);
+  } catch (err) {
+    if (!(err instanceof EnvProblemError)) throw err;
+    throw new EnvProblemError(`${failed} of ${ran.length} tests failed and the environment looks down (${err.message}). Skipped Repair; retry from Run once it's back.`);
+  }
+}
 
 export async function repair(input: StepInput) {
   const { run, app, baseUrl, runDir } = input;
@@ -31,6 +44,7 @@ export async function repair(input: StepInput) {
     console.log("No failures to repair");
     return;
   }
+  await guardOutage(input, failed.length);
 
   const testsDir = path.join(runDir, "tests");
   const repairDir = path.join(runDir, "repair");
