@@ -530,6 +530,15 @@ export function suiteCaseOptions(cases: SuiteCase[], versions: SuiteTest[]): Sui
   });
 }
 
+export function suiteEnvironmentHref(slug: string, branch: string) {
+  return `/projects/${slug}/suite?env=${encodeURIComponent(branch)}`;
+}
+
+export function smokeRunBlocker(env: { branch: string; baseUrl: string | null; runs: number }) {
+  if (!env.baseUrl) return `${env.branch} has no URL yet`;
+  return env.runs === 0 ? `No suite cases apply to ${env.branch} yet` : null;
+}
+
 export function suiteCaseOptionLabel(option: SuiteCaseOption) {
   return `${option.key} · ${option.title}${option.retiredAtCommit ? " (retired)" : ""}`;
 }
