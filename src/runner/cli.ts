@@ -2,7 +2,7 @@ import "dotenv/config";
 
 import path from "node:path";
 
-import { mkdir, readFile, rm } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { and, eq, inArray } from "drizzle-orm";
 import { db, schema } from "@/db";
@@ -14,7 +14,7 @@ import { acquireRunLock, launchNextQueuedRun, releaseRunLock, requeueRun } from 
 import { getSecrets } from "@/lib/secrets";
 import { killChildren } from "@/runner/children";
 import { plan } from "@/runner/plan";
-import { EnvProblemError, prepare, restoreSnapshot } from "@/runner/prepare";
+import { EnvProblemError, loadContext, prepare, restoreSnapshot } from "@/runner/prepare";
 import { repair } from "@/runner/repair";
 import { runTests } from "@/runner/run";
 import { save } from "@/runner/save";
@@ -169,11 +169,6 @@ async function failIfUnfinished(id: string, err: unknown) {
   if (!run || !runSteps.some((step) => step === run.status)) return;
   const message = err instanceof Error ? err.message : String(err);
   await db.update(schema.runs).set({ status: "failed", error: `${run.status}: ${message}`, finishedAt: new Date() }).where(eq(schema.runs.id, id));
-}
-
-async function loadContext(runDir: string): Promise<RunContext | null> {
-  const saved = await readFile(path.join(runDir, "context.json"), "utf8").catch(() => null);
-  return saved ? { ...JSON.parse(saved), diff: "" } : null;
 }
 
 async function execute(run: Run, from: RunStatus, finish: () => Promise<void>) {

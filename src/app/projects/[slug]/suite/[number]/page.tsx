@@ -162,7 +162,7 @@ function VersionsTable({ slug, versions }: { slug: string; versions: SuiteCaseDe
                 ) : (
                   <span className="font-medium">{version.title}</span>
                 )}
-                <p className="text-xs text-muted">{[`as ${version.role}`, version.mutates ? "changes data" : "read-only"].join(" · ")}</p>
+                <p className="text-xs text-muted">{[testTypeLabel(version.type), `as ${version.role}`, version.mutates ? "changes data" : "read-only"].join(" · ")}</p>
               </td>
               <td className="px-4 py-3 align-top font-mono text-xs text-muted">{shortSha(version.sourceCommit)}</td>
               <td className="px-4 py-3 align-top text-muted">{formatDateTime(version.createdAt)}</td>

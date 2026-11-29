@@ -61,6 +61,14 @@ export async function prepare({ run, app, env, baseUrl, runDir, secrets }: StepI
   return context;
 }
 
+export async function loadContext(runDir: string): Promise<RunContext | null> {
+  const saved = await readFile(path.join(runDir, "context.json"), "utf8").catch(() => null);
+  if (!saved) return null;
+  const patch = await readFile(path.join(runDir, "diff.patch"), "utf8").catch(() => "");
+  const shown = truncate(patch, maxDiffChars);
+  return { ...JSON.parse(saved), diff: shown.text, diffTruncated: shown.truncated }
+}
+
 export async function restoreSnapshot(app: AppConfig, context: RunContext, runDir: string) {
   if (existsSync(context.codeDir)) return;
   const patch = await readFile(path.join(runDir, "diff.patch"), "utf8").catch(() => "");
