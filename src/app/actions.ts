@@ -8,7 +8,7 @@ import { db, schema } from "@/db";
 import { findApp, upsertApp } from "@/db/apps";
 import { loadAppConfig, saveAppConfig, saveNewAppConfig } from "@/lib/app-config";
 import { commitDistances, fetchOrigin, listBranches, localRef } from "@/lib/git";
-import { claudeSteps, environmentDepths, featureHeadRef, findEnvironment, inTestScope, jiraSecretNames, loginNames, loginRoles, modelChoices, newEnvironmentValue, normalizeJiraUrl, parseJiraProjects, parseGates, pausedGate, pickParent, pluralize, retrySteps, runSteps, savedSecretMask, secretEnvNames, slugify, stepLabel, testScopeLabel, testTypeLabel } from "@/lib/helpers";
+import { claudeModeLabel, claudeModes, claudeSecretNames, claudeSteps, environmentDepths, gatewayAuths, featureHeadRef, findEnvironment, inTestScope, jiraSecretNames, loginNames, loginRoles, modelChoices, newEnvironmentValue, normalizeGatewayUrl, normalizeJiraUrl, parseJiraProjects, parseGates, pausedGate, pickParent, pluralize, retrySteps, runSteps, savedSecretMask, secretEnvNames, slugify, stepLabel, testScopeLabel, testTypeLabel, truncate } from "@/lib/helpers";
 import { launchRunner } from "@/lib/launch-runner";
 import { checkLogin } from "@/lib/login-check";
 import { editedCaseSchema } from "@/lib/plan-schema";
@@ -16,10 +16,11 @@ import { addEnvironment, buildAppConfig, environmentSecretUpdates, parseNewEnvir
 import { launchNextQueuedRun, markRunCancelled, requeueRun } from "@/lib/run-queue";
 import { getRun, updatePlannedCases } from "@/lib/runs";
 import { checkJira, checkJiraProject } from "@/lib/jira";
+import { checkClaude } from "@/runner/claude";
 import { deleteSecrets, getSecrets, pruneSecrets, saveSecrets } from "@/lib/secrets";
 import { addCaseToSuite, addPassedCases, getSuiteCase, getSuiteOptions, restoreSuiteCase, retireSuiteCase } from "@/lib/suite";
-import type { EditedCase, EnvironmentCandidate, FormState, JiraTestRequest, ParentGuess, ProjectInput, RepoBranches, SuiteCaseOption, TestLoginRequest } from "@/types/dashboard.types";
-import type { AppConfig, LoginCheckResult, StepModels } from "@/types/shared.types";
+import type { ClaudeTestRequest, EditedCase, EnvironmentCandidate, FormState, JiraTestRequest, ParentGuess, ProjectInput, RepoBranches, SuiteCaseOption, TestLoginRequest } from "@/types/dashboard.types";
+import type { AppConfig, ClaudeConnection, LoginCheckResult, ModelChoice, StepModels } from "@/types/shared.types";
 
 const modelField = z.enum(["default", ...modelChoices], "Pick a model for each step.").default("default");
 
@@ -434,6 +435,88 @@ export async function testJiraConnection(request: JiraTestRequest): Promise<Logi
     return { ok: true, message: `Connected to ${host} as ${name}; can see ${resolved.projects.join(", ")}.` };
   } catch (err) {
     return { ok: false, message: err instanceof Error ? err.message : "Couldn't reach Jira." };
+  }
+}
+
+const claudeInputSchema = z.object({
+  slug: z.string().min(1),
+  mode: z.enum(claudeModes).default("login"),
+  apiKey: z.string().trim().default(""),
+  baseUrl: z.string().default(""),
+  gatewayKey: z.string().trim().default(""),
+  auth: z.enum(gatewayAuths).default("bearer"),
+  opus: z.string().trim().default(""),
+  sonnet: z.string().trim().default(""),
+  haiku: z.string().trim().default("")
+});
+
+const claudeSettingsSchema = claudeInputSchema.extend({ intent: z.enum(["save", "remove"]) });
+
+async function resolveClaudeInput(input: z.infer<typeof claudeInputSchema>) {
+  const config = await loadAppConfig(input.slug).catch(() => null);
+  if (!config) return "This project has no config.";
+  const appRow = await upsertApp(config);
+  const names = claudeSecretNames(input.slug);
+  const saved = await getSecrets(appRow.id, [names.apiKey, names.gatewayKey]);
+  const resolved = { appId: appRow.id, names }
+
+  if (input.mode === "login") return { ...resolved, connection: { mode: "login" } as ClaudeConnection }
+  if (input.mode === "api_key") {
+    const apiKey = input.apiKey === savedSecretMask ? saved[names.apiKey] : input.apiKey;
+    return apiKey ? { ...resolved, connection: { mode: "api_key", apiKey } as ClaudeConnection } : "Add an API key.";
+  }
+
+  const baseUrl = normalizeGatewayUrl(input.baseUrl);
+  if (baseUrl === null) return "The gateway URL must be a full https URL, like https://llm-gateway.example.com.";
+  if (!baseUrl) return "Add the gateway URL.";
+  const key = input.gatewayKey === savedSecretMask ? saved[names.gatewayKey] : input.gatewayKey;
+  if (!key) return "Add the gateway key.";
+  const models = Object.fromEntries(modelChoices.flatMap((choice) => (input[choice] ? [[choice, input[choice]]] : [])));
+  return { ...resolved, connection: { mode: "gateway", baseUrl, key, auth: input.auth, models } as ClaudeConnection }
+}
+
+export async function saveClaudeSettings(_prev: FormState, formData: FormData): Promise<FormState> {
+  const parsed = claudeSettingsSchema.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) return { error: "Couldn't read the Claude settings." };
+  const { slug, intent } = parsed.data;
+
+  if (intent === "remove") {
+    const app = await findApp(slug);
+    if (app) await deleteSecrets(app.id, Object.values(claudeSecretNames(slug)));
+    revalidatePath(`/projects/${slug}/edit`);
+    return {}
+  }
+
+  try {
+    const resolved = await resolveClaudeInput(parsed.data);
+    if (typeof resolved === "string") return { error: resolved };
+    const { appId, names, connection } = resolved;
+    if (connection.mode === "login") await saveSecrets(appId, { [names.mode]: "login" });
+    if (connection.mode === "api_key") await saveSecrets(appId, { [names.mode]: "api_key", [names.apiKey]: connection.apiKey });
+    if (connection.mode === "gateway") {
+      const models = Object.fromEntries(Object.entries(connection.models).map(([choice, model]) => [names[choice as ModelChoice], model]));
+      await saveSecrets(appId, { [names.mode]: "gateway", [names.baseUrl]: connection.baseUrl, [names.gatewayKey]: connection.key, [names.auth]: connection.auth, ...models });
+      await deleteSecrets(appId, modelChoices.filter((choice) => !connection.models[choice]).map((choice) => names[choice]));
+    }
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "Couldn't save the Claude settings." };
+  }
+  revalidatePath(`/projects/${slug}/edit`);
+  return {}
+}
+
+export async function testClaudeConnection(request: ClaudeTestRequest): Promise<LoginCheckResult> {
+  const parsed = claudeInputSchema.safeParse(request);
+  if (!parsed.success) return { ok: false, message: "Couldn't read the Claude settings." };
+  try {
+    const resolved = await resolveClaudeInput(parsed.data);
+    if (typeof resolved === "string") return { ok: false, message: resolved };
+    const result = await checkClaude(resolved.connection);
+    const seconds = Math.round((result.durationMs ?? 0) / 1000);
+    return { ok: true, message: `Claude answered through ${claudeModeLabel(resolved.connection.mode)} in ${seconds}s${result.model ? ` using ${result.model}` : ""}.` };
+  } catch (err) {
+    const message = err instanceof Error ? err.message.replace(/^claude exited \d+: /, "") : "Couldn't reach Claude.";
+    return { ok: false, message: truncate(message, 400).text };
   }
 }
 

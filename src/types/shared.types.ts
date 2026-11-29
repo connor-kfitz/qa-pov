@@ -54,6 +54,15 @@ export interface PullRequestInfo {
   headRefName?: string;
 }
 
+export type ClaudeMode = "login" | "api_key" | "gateway";
+export type GatewayAuth = "bearer" | "x-api-key";
+export type GatewayModels = Partial<Record<ModelChoice, string>>;
+
+export type ClaudeConnection =
+  | { mode: "login" }
+  | { mode: "api_key"; apiKey: string }
+  | { mode: "gateway"; baseUrl: string; key: string; auth: GatewayAuth; models: GatewayModels };
+
 export interface JiraConnection {
   baseUrl: string;
   email: string;

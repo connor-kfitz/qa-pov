@@ -62,7 +62,8 @@ export async function write(input: StepInput, context: RunContext | null) {
       mcpConfig: api ? undefined : await writeBrowserConfig(writeDir, input, role),
       env,
       timeoutMs: writeTimeoutMs,
-      model: run.models.writing
+      model: run.models.writing,
+      connection: input.claude
     });
     await writeFile(path.join(writeDir, `answer-${project}.md`), result.text);
     console.log(`Wrote ${role} ${noun}s: ${Math.round((result.durationMs ?? 0) / 1000)}s, $${(result.costUsd ?? 0).toFixed(2)}`);

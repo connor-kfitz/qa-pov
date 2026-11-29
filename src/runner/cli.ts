@@ -8,7 +8,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { upsertApp } from "@/db/apps";
 import { loadAppConfig } from "@/lib/app-config";
-import { claudeSteps, defaultFeatureParent, defaultStepModels, findEnvironment, gateSteps, gatesLabel, modelChoices, parseGates, runSteps, secretEnvNames, stepLabel, testScopeLabel } from "@/lib/helpers";
+import { claudeConnection, claudeModeLabel, claudeSteps, defaultFeatureParent, defaultStepModels, findEnvironment, gateSteps, gatesLabel, modelChoices, parseGates, runSteps, secretEnvNames, stepLabel, testScopeLabel } from "@/lib/helpers";
 import { snapshotDir } from "@/lib/run-files";
 import { acquireRunLock, launchNextQueuedRun, releaseRunLock, requeueRun } from "@/lib/run-queue";
 import { getSecrets } from "@/lib/secrets";
@@ -174,8 +174,6 @@ async function failIfUnfinished(id: string, err: unknown) {
 async function execute(run: Run, from: RunStatus, finish: () => Promise<void>) {
   const runDir = path.resolve("runs", run.id);
   await mkdir(path.join(runDir, "tests"), { recursive: true });
-  console.log(`Run ${run.id} started (${run.scenario}, ${run.depth}, ${testScopeLabel(run.testScope)}${from === "preparing" ? "" : `, from ${from}`}, pauses before: ${gatesLabel(run.pauseBefore)}) → ${runDir}`);
-
   const updateWhileActive = (values: Partial<typeof schema.runs.$inferInsert>) =>
     db
       .update(schema.runs)
@@ -187,7 +185,9 @@ async function execute(run: Run, from: RunStatus, finish: () => Promise<void>) {
   const app = await loadAppConfig(appRow.slug);
   const env = findEnvironment(app, run.environment);
   if (!env) throw new Error(`${app.name} has no ${run.environment ?? "matching"} environment anymore. Add it on the project's edit page.`);
-  const input = { run, app, env, baseUrl: run.targetUrl ?? env.baseUrl ?? "", runDir, secrets: await getSecrets(appRow.id, secretEnvNames(app)) }
+  const secrets = await getSecrets(appRow.id, secretEnvNames(app));
+  const input = { run, app, env, baseUrl: run.targetUrl ?? env.baseUrl ?? "", runDir, secrets, claude: claudeConnection(app.slug, secrets) }
+  console.log(`Run ${run.id} started (${run.scenario}, ${run.depth}, ${testScopeLabel(run.testScope)}, Claude via ${claudeModeLabel(input.claude.mode)}${from === "preparing" ? "" : `, from ${from}`}, pauses before: ${gatesLabel(run.pauseBefore)}) → ${runDir}`);
   let context: RunContext | null = from === "preparing" || run.scenario === "smoke" ? null : await loadContext(runDir);
   if (context && (from === "planning" || from === "writing")) await restoreSnapshot(input.app, context, runDir);
 

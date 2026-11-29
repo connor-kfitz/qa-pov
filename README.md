@@ -13,7 +13,8 @@ Plan: [QA App Plan Review](https://claude.ai/artifact/XWZi3GomHJMzTEJXZttHN4)
 - **DB:** Postgres 17 in Docker, Drizzle ORM + drizzle-kit migrations
 - **Runner:** Node + TypeScript via `tsx` (`src/runner/`)
 - **AI:** local Claude Code headless (`claude -p`), with the Playwright MCP
-  server for browser access. Swaps for the Claude API when hosted.
+  server for browser access. Each project picks how it reaches Claude (see
+  Claude connection below).
 - **Tests:** Playwright Test with video, screenshots, traces, JSON report
 - **Validation:** Zod for app configs, test plans and repair verdicts
 - **Queue (later):** pg-boss, on the same Postgres
@@ -94,6 +95,27 @@ API specs are named `*.api.<role>.spec.ts` and run in a `<role>-api` Playwright
 project with the role's saved session (including the Vercel bypass cookie), no
 video and no screenshots; the trace records each request and response. Write
 and Repair handle them without a browser.
+
+## Claude connection
+
+Plan, Write and Repair run `claude -p`. Each project's edit page sets how
+those runs reach Claude:
+
+| Connection | What Claude Code gets | Billing |
+|---|---|---|
+| Claude login (default) | Nothing extra; uses the account signed in to Claude Code on this machine | That account's plan |
+| API key | `ANTHROPIC_API_KEY` | Per token, to the key's Claude Console organization |
+| Company gateway | `ANTHROPIC_BASE_URL` plus the key as `ANTHROPIC_AUTH_TOKEN` (Bearer) or `ANTHROPIC_API_KEY` (`x-api-key`), and optional `ANTHROPIC_DEFAULT_OPUS_MODEL` / `_SONNET_` / `_HAIKU_` names | Whoever owns the gateway's upstream credential |
+
+The gateway must expose the Anthropic Messages API (`/v1/messages`). Keys,
+the gateway URL and model names are stored encrypted in `project_secrets`,
+never in `qa-apps/`. Both keys stay saved, so a project can switch between
+them. Any `ANTHROPIC_*` credential in the shell that starts the runner is
+ignored, so a run always uses the project's choice; the runner log says which.
+Test connection sends one short Haiku request with one retry. Claude costs on
+the run page are Claude Code's estimate at Anthropic's list prices, so a
+gateway's real bill can differ. Playwright tests only get the environment's
+logins and bypass secret, never the Claude or Jira keys.
 
 ## Running
 

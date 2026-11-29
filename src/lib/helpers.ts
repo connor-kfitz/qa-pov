@@ -3,7 +3,7 @@ import type { ZodType } from "zod";
 import { testPlanSchema } from "@/lib/plan-schema";
 import type { CaseDraft, CommitOption, DiffLine, EditedCase, NavBranch, NavLocation, NavRun, ProjectRun, RefSuggestion, RunCostSample, RunDraft, RunEstimate, RunGroup, StepCosts, StepState, SuiteCaseOption } from "@/types/dashboard.types";
 import type { CriterionAnswer, PlanParseOptions, PlanParseResult, PlaywrightReport, ReportSuite, ReportedTest, SuiteCaseIdentity, TestPlan } from "@/types/runner.types";
-import type { AppConfig, CaseCounts, ClaudeCall, ClaudeStep, EnvironmentConfig, GateStep, LoginNames, ModelChoice, Run, RunScope, RunStatus, Scenario, StepModels, CriterionStatus, JiraConnection, JiraIssue, PullRequestInfo, SuiteCase, SuiteCaseState, SuiteSelection, SuiteState, SuiteTest, TestCase, TestScope, TestType, TreeEnvironment } from "@/types/shared.types";
+import type { AppConfig, CaseCounts, ClaudeCall, ClaudeConnection, ClaudeMode, ClaudeStep, EnvironmentConfig, GateStep, GatewayAuth, LoginNames, ModelChoice, Run, RunScope, RunStatus, Scenario, StepModels, CriterionStatus, JiraConnection, JiraIssue, PullRequestInfo, SuiteCase, SuiteCaseState, SuiteSelection, SuiteState, SuiteTest, TestCase, TestScope, TestType, TreeEnvironment } from "@/types/shared.types";
 
 export const runSteps = ["preparing", "planning", "writing", "running", "repairing", "saving"] as const satisfies RunStatus[];
 export const smokeSteps = ["preparing", "running", "repairing", "saving"] as const satisfies RunStatus[];
@@ -464,7 +464,75 @@ export function environmentSecretNames(config: AppConfig, env: EnvironmentConfig
 }
 
 export function secretEnvNames(config: AppConfig) {
-  return [...new Set([...config.environments.flatMap((env) => environmentSecretNames(config, env)), ...Object.values(jiraSecretNames(config.slug))])];
+  return [...new Set([...config.environments.flatMap((env) => environmentSecretNames(config, env)), ...Object.values(jiraSecretNames(config.slug)), ...Object.values(claudeSecretNames(config.slug))])];
+}
+
+export const claudeModes = ["login", "api_key", "gateway"] as const satisfies ClaudeMode[];
+export const gatewayAuths = ["bearer", "x-api-key"] as const satisfies GatewayAuth[];
+
+export const claudeCredentialEnvNames = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL"];
+
+const gatewayModelEnvNames: Record<ModelChoice, string> = {
+  opus: "ANTHROPIC_DEFAULT_OPUS_MODEL",
+  sonnet: "ANTHROPIC_DEFAULT_SONNET_MODEL",
+  haiku: "ANTHROPIC_DEFAULT_HAIKU_MODEL"
+}
+
+const claudeModeLabels: Record<ClaudeMode, string> = {
+  login: "Claude login",
+  api_key: "API key",
+  gateway: "Company gateway"
+}
+
+export function claudeModeLabel(mode: ClaudeMode) {
+  return claudeModeLabels[mode];
+}
+
+export function claudeSecretNames(slug: string) {
+  return {
+    mode: envName(slug, "claude_mode"),
+    apiKey: envName(slug, "claude_api_key"),
+    baseUrl: envName(slug, "claude_gateway_url"),
+    gatewayKey: envName(slug, "claude_gateway_key"),
+    auth: envName(slug, "claude_gateway_auth"),
+    opus: envName(slug, "claude_gateway_opus"),
+    sonnet: envName(slug, "claude_gateway_sonnet"),
+    haiku: envName(slug, "claude_gateway_haiku")
+  }
+}
+
+export function claudeConnection(slug: string, secrets: Record<string, string | undefined>): ClaudeConnection {
+  const names = claudeSecretNames(slug);
+  const mode = secrets[names.mode];
+  const apiKey = secrets[names.apiKey];
+  const baseUrl = secrets[names.baseUrl];
+  const key = secrets[names.gatewayKey];
+  if (mode === "api_key" && apiKey) return { mode, apiKey }
+  if (mode === "gateway" && baseUrl && key) {
+    const models = Object.fromEntries(modelChoices.flatMap((choice) => (secrets[names[choice]] ? [[choice, secrets[names[choice]]!]] : [])));
+    return { mode, baseUrl, key, auth: secrets[names.auth] === "x-api-key" ? "x-api-key" : "bearer", models }
+  }
+  return { mode: "login" }
+}
+
+export function claudeConnectionEnv(connection: ClaudeConnection): Record<string, string> {
+  if (connection.mode === "api_key") return { ANTHROPIC_API_KEY: connection.apiKey }
+  if (connection.mode === "login") return {}
+  const models = Object.fromEntries(Object.entries(connection.models).map(([choice, model]) => [gatewayModelEnvNames[choice as ModelChoice], model]));
+  const credential: Record<string, string> = connection.auth === "bearer" ? { ANTHROPIC_AUTH_TOKEN: connection.key } : { ANTHROPIC_API_KEY: connection.key }
+  return { ANTHROPIC_BASE_URL: connection.baseUrl, ...credential, ...models }
+}
+
+export function normalizeGatewayUrl(value: string) {
+  const trimmed = value.trim().replace(/\/+$/, "").replace(/\/v1$/, "");
+  if (!trimmed) return "";
+  try {
+    const url = new URL(trimmed);
+    const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+    return url.protocol === "https:" || (url.protocol === "http:" && local) ? trimmed : null;
+  } catch {
+    return null;
+  }
 }
 
 export function jiraSecretNames(slug: string) {

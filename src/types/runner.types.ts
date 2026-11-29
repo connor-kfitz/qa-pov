@@ -1,6 +1,6 @@
 import type { z } from "zod";
 import type { criterionAnswerSchema, plannedCaseSchema, playwrightReportSchema, repairReportSchema, repairVerdictSchema, reportSpecSchema, testPlanSchema, writeReportSchema } from "@/lib/plan-schema";
-import type { AppConfig, Depth, EnvironmentConfig, Run, RunStatus, Scenario, TestScope, TestType } from "@/types/shared.types";
+import type { AppConfig, ClaudeConnection, Depth, EnvironmentConfig, Run, RunStatus, Scenario, TestScope, TestType } from "@/types/shared.types";
 
 export interface ClaudeOptions {
   cwd?: string;
@@ -12,6 +12,7 @@ export interface ClaudeOptions {
   tools?: string[];
   timeoutMs?: number;
   model?: string;
+  connection?: ClaudeConnection;
 }
 
 export interface ClaudeUsage {
@@ -88,6 +89,7 @@ export interface StepInput {
   baseUrl: string;
   runDir: string;
   secrets: Record<string, string>;
+  claude: ClaudeConnection;
 }
 
 export interface SuiteCaseIdentity {

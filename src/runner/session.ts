@@ -2,7 +2,7 @@ import path from "node:path";
 
 import { writeFile } from "node:fs/promises";
 import { authStatePath } from "@/lib/app-config";
-import { toPosix } from "@/lib/helpers";
+import { environmentSecretNames, toPosix } from "@/lib/helpers";
 import type { StepInput } from "@/types/runner.types";
 
 const mcpVersion = "0.0.86";
@@ -16,7 +16,8 @@ export function runnerEnv({ app, env, baseUrl, runDir, secrets }: Pick<StepInput
 }
 
 export function signInEnv(input: Pick<StepInput, "app" | "env" | "baseUrl" | "runDir" | "secrets">) {
-  return { ...runnerEnv(input), ...input.secrets }
+  const logins = Object.fromEntries(environmentSecretNames(input.app, input.env).flatMap((name) => (input.secrets[name] ? [[name, input.secrets[name]]] : [])));
+  return { ...runnerEnv(input), ...logins }
 }
 
 export async function writeBrowserConfig(dir: string, { app, env }: Pick<StepInput, "app" | "env">, role: string) {

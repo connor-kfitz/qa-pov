@@ -11,7 +11,7 @@ import type { RunContext, StepInput, SuitePromptCase } from "@/types/runner.type
 
 const planTimeoutMs = 15 * 60_000;
 
-export async function plan({ run, app, env, baseUrl, runDir }: StepInput, context: RunContext) {
+export async function plan({ run, app, env, baseUrl, runDir, claude }: StepInput, context: RunContext) {
   const roles = Object.keys(app.roles);
   const maxTests = run.maxTests ?? defaultMaxTests;
   const planDir = path.join(runDir, "plan");
@@ -27,7 +27,7 @@ export async function plan({ run, app, env, baseUrl, runDir }: StepInput, contex
 
   const ask = async (prompt: string, attempt: number) => {
     await writeFile(path.join(planDir, `prompt-${attempt}.md`), prompt);
-    const result = await askClaude({ runId: run.id, step: "planning", label: `Attempt ${attempt}` }, prompt, { cwd: context.codeDir, tools: ["Read", "Glob", "Grep"], timeoutMs: planTimeoutMs, model: run.models.planning });
+    const result = await askClaude({ runId: run.id, step: "planning", label: `Attempt ${attempt}` }, prompt, { cwd: context.codeDir, tools: ["Read", "Glob", "Grep"], timeoutMs: planTimeoutMs, model: run.models.planning, connection: claude });
     await writeFile(path.join(planDir, `answer-${attempt}.md`), result.text);
     console.log(`Plan attempt ${attempt}: ${Math.round((result.durationMs ?? 0) / 1000)}s, $${(result.costUsd ?? 0).toFixed(2)}`);
     return parsePlan(result.text, { roles, depth: run.depth, scope: run.testScope, readOnly: env.readOnly, suiteCases, needsCriteria: requirements !== null });

@@ -91,7 +91,8 @@ export async function repair(input: StepInput) {
       mcpConfig: type === "api" ? undefined : await writeBrowserConfig(repairDir, input, role),
       env,
       timeoutMs: repairTimeoutMs,
-      model: run.models.repairing
+      model: run.models.repairing,
+      connection: input.claude
     });
     await writeFile(path.join(repairDir, `answer-${project}.md`), result.text);
     console.log(`Repair session for ${project}: ${Math.round((result.durationMs ?? 0) / 1000)}s, $${(result.costUsd ?? 0).toFixed(2)}`);

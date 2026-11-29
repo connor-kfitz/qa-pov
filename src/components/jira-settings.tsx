@@ -34,16 +34,16 @@ export function JiraSettings({ data }: { data: JiraSettingsData }) {
       </div>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Site URL" htmlFor="jira-url">
-          <input id="jira-url" name="baseUrl" value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://acme.atlassian.net" className={inputClass}/>
+          <input id="jira-url" name="baseUrl" type="url" autoComplete="off" value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://acme.atlassian.net" className={inputClass}/>
         </Field>
         <Field label="Email" htmlFor="jira-email" hint="Optional">
-          <input id="jira-email" name="email" type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@company.com" className={inputClass}/>
+          <input id="jira-email" name="email" type="email" autoComplete="off" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@company.com" className={inputClass}/>
         </Field>
         <Field label="Project keys" htmlFor="jira-projects" hint="Comma-separated">
-          <input id="jira-projects" name="projects" value={projects} onChange={(event) => setProjects(event.target.value)} placeholder="QMP, OPS" className={`${inputClass} font-mono`}/>
+          <input id="jira-projects" name="projects" autoComplete="off" value={projects} onChange={(event) => setProjects(event.target.value)} placeholder="QMP, OPS" className={`${inputClass} font-mono`}/>
         </Field>
         <Field label="API token" htmlFor="jira-token">
-          <input id="jira-token" name="token" type="password" value={token} onFocus={() => token === savedSecretMask && setToken("")} onBlur={() => !token && data.tokenSaved && setToken(savedSecretMask)} onChange={(event) => setToken(event.target.value)} className={inputClass}/>
+          <input id="jira-token" name="token" type="password" autoComplete="new-password" value={token} onFocus={() => token === savedSecretMask && setToken("")} onBlur={() => !token && data.tokenSaved && setToken(savedSecretMask)} onChange={(event) => setToken(event.target.value)} className={inputClass}/>
         </Field>
       </div>
       <FormError message={state.error}/>

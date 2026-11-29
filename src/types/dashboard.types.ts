@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import type { z } from "zod";
 import type { editedCaseSchema } from "@/lib/plan-schema";
 import type { newEnvironmentSchema, projectInputSchema } from "@/lib/project-input";
-import type { App, AppConfig, ClaudeStep, Depth, GateStep, Run, RunStatus, Scenario, StepModels, SuiteCase, SuiteCaseState, SuiteTest, TestCase, TestType } from "@/types/shared.types";
+import type { App, AppConfig, ClaudeMode, ClaudeStep, Depth, GateStep, GatewayAuth, GatewayModels, Run, RunStatus, Scenario, StepModels, SuiteCase, SuiteCaseState, SuiteTest, TestCase, TestType } from "@/types/shared.types";
 
 export interface FormState {
   error?: string;
@@ -38,6 +38,28 @@ export interface JiraSettingsData {
   email: string;
   projects: string;
   tokenSaved: boolean;
+}
+
+export interface ClaudeSettingsData {
+  slug: string;
+  mode: ClaudeMode;
+  baseUrl: string;
+  auth: GatewayAuth;
+  models: GatewayModels;
+  apiKeySaved: boolean;
+  gatewayKeySaved: boolean;
+}
+
+export interface ClaudeTestRequest {
+  slug: string;
+  mode: ClaudeMode;
+  apiKey: string;
+  baseUrl: string;
+  gatewayKey: string;
+  auth: GatewayAuth;
+  opus: string;
+  sonnet: string;
+  haiku: string;
 }
 
 export interface JiraTestRequest {
