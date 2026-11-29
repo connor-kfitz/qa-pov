@@ -1,22 +1,9 @@
 import Link from "next/link";
 
-import { Suspense } from "react";
-import { notFound } from "next/navigation";
-import { connection } from "next/server";
-import { PageHeader, Skeleton, secondaryButtonClass } from "@/components/page-header";
-import { findApp } from "@/db/apps";
-import { loadAppConfig } from "@/lib/app-config";
+import { SmokeRunButton } from "@/components/smoke-run-button";
 import { formatDateTime, pluralize, shortSha, suiteStateLabel } from "@/lib/helpers";
-import { getSuiteOverview } from "@/lib/suite";
+import type { SuiteOverview as SuiteOverviewData } from "@/types/dashboard.types";
 import type { SuiteState } from "@/types/shared.types";
-
-export default function SuitePage({ params }: PageProps<"/projects/[slug]/suite">) {
-  return (
-    <Suspense fallback={<Skeleton rows={6}/>}>
-      <SuiteDetail params={params}/>
-    </Suspense>
-  );
-}
 
 const stateClasses: Record<SuiteState, string> = {
   runs: "text-emerald-700 dark:text-emerald-400",
@@ -26,25 +13,13 @@ const stateClasses: Record<SuiteState, string> = {
   read_only: "text-muted"
 }
 
-async function SuiteDetail({ params }: { params: Promise<{ slug: string }> }) {
-  const { slug } = await params;
-  await connection();
-  const [config, app] = await Promise.all([loadAppConfig(slug).catch(() => null), findApp(slug)]);
-  if (!config) notFound();
-
-  const { tests, environments } = app ? await getSuiteOverview(config, app.id) : { tests: [], environments: [] };
+export function SuiteOverview({ slug, overview }: { slug: string; overview: SuiteOverviewData }) {
+  const { tests, environments } = overview;
   const titles = new Map(tests.map((test) => [test.id, test.title]));
 
   return (
-    <>
-      <PageHeader
-        crumbs={[
-          { href: "/", label: "Projects" },
-          { href: `/projects/${slug}`, label: config.name }
-        ]}
-        title="Suite"
-        description="Each test belongs to the commit it was written for. An environment runs it once that commit is merged into its branch, so tests go up from feature to develop to main with the code."
-      />
+    <div className="flex flex-col gap-3">
+      <p className="text-sm text-muted">Each test belongs to the commit it was written for. An environment runs it once that commit is merged into its branch, so tests go up from feature to develop to main with the code.</p>
 
       <div className="grid gap-3 sm:grid-cols-3">
         {environments.map((env) => {
@@ -61,11 +36,7 @@ async function SuiteDetail({ params }: { params: Promise<{ slug: string }> }) {
                 {env.readOnly && " · read-only"}
               </p>
               {waiting > 0 && <p className="text-amber-800 dark:text-amber-300">{pluralize(waiting, "test")} waiting to reach {env.parent}</p>}
-              <div>
-                <Link href={`/runs/new?app=${slug}&scenario=smoke&env=${encodeURIComponent(env.branch)}`} className={`${secondaryButtonClass} py-1 text-xs`}>
-                  Smoke run
-                </Link>
-              </div>
+              <SmokeRunButton slug={slug} branch={env.branch} disabledReason={!env.baseUrl ? `${env.branch} has no URL yet` : env.runs === 0 ? `No suite tests apply to ${env.branch} yet` : null}/>
             </div>
           );
         })}
@@ -119,6 +90,6 @@ async function SuiteDetail({ params }: { params: Promise<{ slug: string }> }) {
           </table>
         </div>
       )}
-    </>
+    </div>
   );
 }

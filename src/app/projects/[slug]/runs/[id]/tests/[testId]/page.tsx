@@ -4,11 +4,12 @@ import { Suspense } from "react";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { PageHeader, Section, Skeleton } from "@/components/page-header";
+import { Pager } from "@/components/pager";
 import { CaseStatusBadge, VerdictBadge, verdictDescriptions } from "@/components/status-badge";
 import { SuitePanel } from "@/components/suite-forms";
 import { formatDuration, isActive, parseDiff, pluralize, scenarioTitle, shortId } from "@/lib/helpers";
 import { readRunFile, repairDiffPath } from "@/lib/run-files";
-import { getCase, getRun } from "@/lib/runs";
+import { getCase, getRun, listCases } from "@/lib/runs";
 import { getSuitePanel } from "@/lib/suite";
 import type { DiffLine } from "@/types/dashboard.types";
 import type { Artifact } from "@/types/shared.types";
@@ -24,11 +25,16 @@ export default function TestPage({ params }: PageProps<"/projects/[slug]/runs/[i
 async function TestDetail({ params }: { params: Promise<{ slug: string; id: string; testId: string }> }) {
   const { slug, id, testId } = await params;
   await connection();
-  const [found, detail] = await Promise.all([getRun(id), getCase(id, testId)]);
+  const [found, detail, siblings] = await Promise.all([getRun(id), getCase(id, testId), listCases(id)]);
   if (!found || found.app.slug !== slug || !detail) notFound();
 
   const { run, app } = found;
   const { testCase, artifacts } = detail;
+  const index = siblings.findIndex((sibling) => sibling.id === testCase.id);
+  const pagerLink = (offset: number) => {
+    const sibling = siblings.at(index + offset);
+    return index + offset >= 0 && sibling ? { href: `/projects/${app.slug}/runs/${run.id}/tests/${sibling.id}`, title: sibling.title } : null;
+  }
   const [spec, repairDiff] = testCase.specPath ? await Promise.all([readRunFile(testCase.specPath), readRunFile(repairDiffPath(run.id, path.basename(testCase.specPath)))]) : [null, null];
   const repairChanges = repairDiff ? parseDiff(repairDiff) : [];
   const suite = isActive(run.status) ? null : await getSuitePanel(run, testCase);
@@ -45,6 +51,8 @@ async function TestDetail({ params }: { params: Promise<{ slug: string; id: stri
           { href: `/projects/${app.slug}`, label: app.name },
           { href: `/projects/${app.slug}/runs/${run.id}`, label: `${scenarioTitle(run)} · ${shortId(run.id)}` }
         ]}
+        back={{ href: `/projects/${app.slug}/runs/${run.id}`, label: `run ${shortId(run.id)}` }}
+        toolbar={siblings.length > 1 && index !== -1 && <Pager label="Test" position={index + 1} total={siblings.length} previous={pagerLink(-1)} next={pagerLink(1)}/>}
         title={testCase.title}
         description={meta}
         aside={

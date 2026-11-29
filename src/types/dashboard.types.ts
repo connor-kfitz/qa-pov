@@ -243,7 +243,14 @@ export interface PageHeaderProps {
   title: ReactNode;
   description?: ReactNode;
   crumbs?: Crumb[];
+  back?: Crumb;
+  toolbar?: ReactNode;
   aside?: ReactNode;
+}
+
+export interface PagerLink {
+  href: string;
+  title: string;
 }
 
 export interface NavLinkProps {

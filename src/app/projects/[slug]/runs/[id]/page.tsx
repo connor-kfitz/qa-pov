@@ -64,6 +64,7 @@ async function RunDetail({ params }: { params: Promise<{ slug: string; id: strin
           { href: "/", label: "Projects" },
           { href: `/projects/${app.slug}`, label: app.name }
         ]}
+        back={{ href: `/projects/${app.slug}`, label: app.name }}
         title={scenarioTitle(run)}
         description={`${scenarioDetail(run)} · ${depthLabel(run.depth)}`}
         aside={

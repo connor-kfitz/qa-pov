@@ -1,11 +1,25 @@
 import Link from "next/link";
 
 import type { ReactNode } from "react";
+import { Chevron } from "@/components/icons";
 import type { PageHeaderProps } from "@/types/dashboard.types";
 
-export function PageHeader({ title, description, crumbs, aside }: PageHeaderProps) {
+export function PageHeader({ title, description, crumbs, back, toolbar, aside }: PageHeaderProps) {
   return (
     <header className="flex flex-col gap-3">
+      {(back || toolbar) && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          {back ? (
+            <Link href={back.href} className="inline-flex w-fit items-center gap-1.5 rounded-md border px-2.5 py-1 text-sm text-muted hover:bg-hover hover:text-foreground">
+              <Chevron className="rotate-180"/>
+              Back to {back.label}
+            </Link>
+          ) : (
+            <span/>
+          )}
+          {toolbar}
+        </div>
+      )}
       {crumbs && (
         <nav className="flex flex-wrap items-center gap-1.5 text-sm text-muted">
           {crumbs.map((crumb, i) => (

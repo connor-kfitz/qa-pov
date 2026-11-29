@@ -44,7 +44,7 @@ export function SuitePanel({ data, slug }: { data: SuitePanelData; slug: string 
     <div className="flex flex-col gap-4 rounded-lg border bg-panel px-4 py-3 text-sm">
       <div className="flex items-center justify-between gap-3">
         <p className="font-medium">Suite</p>
-        <Link href={`/projects/${slug}/suite`} className="text-xs text-muted underline underline-offset-2 hover:text-foreground">
+        <Link href={`/projects/${slug}#suite`} className="text-xs text-muted underline underline-offset-2 hover:text-foreground">
           Open the suite
         </Link>
       </div>

@@ -6,8 +6,11 @@ import { connection } from "next/server";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { PageHeader, Section, Skeleton, buttonClass, secondaryButtonClass } from "@/components/page-header";
 import { RunTree } from "@/components/run-tree";
+import { SuiteOverview } from "@/components/suite-overview";
+import { loadAppConfig } from "@/lib/app-config";
 import { getProject, listProjectRuns } from "@/lib/projects";
 import { isActive } from "@/lib/helpers";
+import { getSuiteOverview } from "@/lib/suite";
 
 export default function ProjectPage({ params }: PageProps<"/projects/[slug]">) {
   return (
@@ -20,8 +23,9 @@ export default function ProjectPage({ params }: PageProps<"/projects/[slug]">) {
 async function loadProject(slug: string) {
   const project = await getProject(slug);
   if (!project) return null;
-  const runs = project.app ? await listProjectRuns(project.app.id) : [];
-  return { project, runs, now: Date.now() };
+  const config = project.configured ? await loadAppConfig(slug).catch(() => null) : null;
+  const [runs, suite] = await Promise.all([project.app ? listProjectRuns(project.app.id) : [], config && project.app ? getSuiteOverview(config, project.app.id) : null]);
+  return { project, runs, suite, now: Date.now() };
 }
 
 async function ProjectDetail({ params }: { params: Promise<{ slug: string }> }) {
@@ -30,7 +34,7 @@ async function ProjectDetail({ params }: { params: Promise<{ slug: string }> }) 
   const loaded = await loadProject(slug);
   if (!loaded) notFound();
 
-  const { project, runs, now } = loaded;
+  const { project, runs, suite, now } = loaded;
 
   return (
     <>
@@ -61,9 +65,6 @@ async function ProjectDetail({ params }: { params: Promise<{ slug: string }> }) 
             {runs.some(({ run }) => isActive(run.status)) && <AutoRefresh/>}
             {project.configured && (
               <>
-                <Link href={`/projects/${project.slug}/suite`} className={secondaryButtonClass}>
-                  Suite
-                </Link>
                 <Link href={`/projects/${project.slug}/edit`} className={secondaryButtonClass}>
                   Edit
                 </Link>
@@ -75,6 +76,14 @@ async function ProjectDetail({ params }: { params: Promise<{ slug: string }> }) 
           </>
         }
       />
+
+      {suite && (
+        <div id="suite" className="scroll-mt-6">
+          <Section title={`Suite (${suite.tests.length})`}>
+            <SuiteOverview slug={project.slug} overview={suite}/>
+          </Section>
+        </div>
+      )}
 
       <Section title={`Runs (${runs.length})`}>
         {runs.length > 0 ? (
