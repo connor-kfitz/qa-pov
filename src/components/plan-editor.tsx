@@ -92,7 +92,7 @@ export function PlanEditor({ runId, cases, roles, readOnly, scope, suiteCases }:
                 </label>
               )}
               <label className="flex cursor-pointer items-center gap-2 text-xs text-muted">
-                <input type="checkbox" checked={draft.mutates} onChange={(event) => update(draft.key, { mutates: event.target.checked })} className="accent-foreground"/>
+                <input type="checkbox" checked={draft.mutates} onChange={(event) => update(draft.key, { mutates: event.target.checked })} className="accent-accent"/>
                 Changes data{readOnly && draft.mutates && <span className="text-red-700 dark:text-red-300"> (not allowed on this read-only environment)</span>}
               </label>
             </div>

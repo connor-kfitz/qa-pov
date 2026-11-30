@@ -4,9 +4,9 @@ import type { ChoiceProps } from "@/types/dashboard.types";
 import type { GateStep } from "@/types/shared.types";
 
 export const inputClass =
-  "w-full rounded-md border bg-background px-3 py-2 text-sm outline-none placeholder:text-subtle focus:border-muted focus:ring-2 focus:ring-hover";
+  "w-full rounded-lg border bg-background px-3 py-2 text-sm outline-none placeholder:text-subtle focus:border-accent focus:ring-3 focus:ring-accent-soft";
 
-export function Field({ label, htmlFor, hint, children }: { label: string; htmlFor: string; hint?: string; children: ReactNode }) {
+export function Field({ label, htmlFor, hint, note, children }: { label: string; htmlFor: string; hint?: string; note?: ReactNode; children: ReactNode }) {
   return (
     <div className="flex flex-col gap-1.5">
       <label htmlFor={htmlFor} className="text-sm font-medium">
@@ -14,7 +14,21 @@ export function Field({ label, htmlFor, hint, children }: { label: string; htmlF
         {hint && <span className="ml-2 font-normal text-muted">{hint}</span>}
       </label>
       {children}
+      {note && <span className="text-xs text-subtle">{note}</span>}
     </div>
+  );
+}
+
+export function Switch({ title, detail, checked, onChange }: { title: string; detail: string; checked: boolean; onChange: (checked: boolean) => void }) {
+  return (
+    <label className="flex cursor-pointer items-center justify-between gap-4">
+      <span className="flex flex-col gap-0.5">
+        <span className="text-sm font-medium">{title}</span>
+        <span className="text-sm text-muted">{detail}</span>
+      </span>
+      <input type="checkbox" role="switch" checked={checked} onChange={(event) => onChange(event.target.checked)} className="peer sr-only"/>
+      <span aria-hidden className="relative h-5 w-9 shrink-0 rounded-full bg-zinc-300 transition-colors peer-checked:bg-accent peer-focus-visible:ring-3 peer-focus-visible:ring-accent-soft after:absolute after:top-0.5 after:left-0.5 after:size-4 after:rounded-full after:bg-white after:shadow-sm after:transition-transform peer-checked:after:translate-x-4 dark:bg-zinc-600"/>
+    </label>
   );
 }
 
@@ -33,8 +47,8 @@ export function Select({ className, children, ...props }: ComponentProps<"select
 
 export function Choice({ name, value, title, detail, checked, defaultChecked, onChange }: ChoiceProps) {
   return (
-    <label className="flex cursor-pointer gap-3 rounded-lg border p-3 hover:bg-hover has-checked:border-muted has-checked:bg-panel">
-      <input type="radio" name={name} value={value} checked={checked} defaultChecked={defaultChecked} onChange={onChange} className="mt-0.5 accent-foreground"/>
+    <label className="flex cursor-pointer gap-3 rounded-lg border p-3 hover:bg-hover has-checked:border-accent has-checked:bg-accent-soft">
+      <input type="radio" name={name} value={value} checked={checked} defaultChecked={defaultChecked} onChange={onChange} className="mt-0.5 accent-accent"/>
       <span className="flex flex-col gap-0.5">
         <span className="text-sm font-medium">{title}</span>
         <span className="text-xs text-muted">{detail}</span>
@@ -52,8 +66,8 @@ export function GateChoices({ defaultValue, hint }: { defaultValue: GateStep[]; 
       </legend>
       <div className="flex flex-wrap gap-2">
         {gateSteps.map((step) => (
-          <label key={step} className="flex cursor-pointer items-center gap-2 rounded-md border px-3 py-1.5 text-sm hover:bg-hover has-checked:border-muted has-checked:bg-panel">
-            <input type="checkbox" name="pauseBefore" value={step} defaultChecked={defaultValue.includes(step)} className="accent-foreground"/>
+          <label key={step} className="flex cursor-pointer items-center gap-2 rounded-md border px-3 py-1.5 text-sm hover:bg-hover has-checked:border-accent has-checked:bg-accent-soft">
+            <input type="checkbox" name="pauseBefore" value={step} defaultChecked={defaultValue.includes(step)} className="accent-accent"/>
             Before {stepLabel(step)}
           </label>
         ))}

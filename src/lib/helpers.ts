@@ -1,7 +1,7 @@
 import { caseStatusEnum } from "@/db/schema";
 import type { ZodType } from "zod";
 import { testPlanSchema } from "@/lib/plan-schema";
-import type { CaseDraft, CommitOption, DiffLine, EditedCase, NavBranch, NavLocation, NavRun, ProjectRun, RefSuggestion, RunCostSample, RunDraft, RunEstimate, RunGroup, StepCosts, StepState, SuiteCaseOption } from "@/types/dashboard.types";
+import type { CaseDraft, CommitOption, DiffLine, EditedCase, NavBranch, NavLocation, NavRun, ProjectRun, RefSuggestion, RunCostSample, RunDraft, RunEstimate, RunGroup, StepCosts, StepState, SuiteCaseOption, ThemeChoice, ProjectSettingsTab } from "@/types/dashboard.types";
 import type { CriterionAnswer, PlanParseOptions, PlanParseResult, PlaywrightReport, ReportSuite, ReportedTest, SuiteCaseIdentity, TestPlan } from "@/types/runner.types";
 import type { AppConfig, CaseCounts, ClaudeCall, ClaudeConnection, ClaudeMode, ClaudeStep, EnvironmentConfig, GateStep, GatewayAuth, LoginNames, ModelChoice, Run, RunScope, RunStatus, Scenario, StepModels, CriterionStatus, JiraConnection, JiraIssue, PullRequestInfo, SuiteCase, SuiteCaseState, SuiteSelection, SuiteState, SuiteTest, TestCase, TestScope, TestType, TreeEnvironment } from "@/types/shared.types";
 
@@ -39,6 +39,10 @@ const testScopeLabels: Record<TestScope, string> = {
 
 export const sidebarWidths = { min: 200, max: 480, initial: 256 }
 export const sidebarWidthKey = "qa-pov:sidebar-width";
+export const themeKey = "qa-pov:theme";
+export const themeChangeEvent = "qa-pov:theme-change";
+export const themeChoices = ["system", "light", "dark"] as const satisfies ThemeChoice[];
+export const projectSettingsTabs = ["general", "roles", "environments", "gates"] as const satisfies ProjectSettingsTab[];
 export const savedSecretMask = "••••••••";
 export const newEnvironmentValue = "__new__";
 
@@ -306,6 +310,21 @@ export function clampSidebarWidth(width: number) {
 export function sidebarWidthScript() {
   const { min, max } = sidebarWidths;
   return `try{var w=Number(localStorage.getItem(${JSON.stringify(sidebarWidthKey)}));if(w>=${min}&&w<=${max})document.documentElement.style.setProperty("--sidebar-width",w+"px")}catch(e){}`;
+}
+
+export function themeScript() {
+  return `(function(){var r=document.documentElement,m=matchMedia("(prefers-color-scheme: dark)");function a(){var p=null;try{p=localStorage.getItem(${JSON.stringify(themeKey)})}catch(e){}r.dataset.theme=p==="light"||p==="dark"?p:m.matches?"dark":"light"}a();m.addEventListener("change",a);addEventListener("storage",a);addEventListener(${JSON.stringify(themeChangeEvent)},a)})()`;
+}
+
+const settingsTabLabels: Record<ProjectSettingsTab, string> = {
+  general: "General",
+  roles: "Roles",
+  environments: "Environments",
+  gates: "Review gates"
+}
+
+export function settingsTabLabel(tab: ProjectSettingsTab) {
+  return settingsTabLabels[tab];
 }
 
 export function formatShortDate(iso: string) {

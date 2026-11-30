@@ -6,6 +6,7 @@ import { NavLink } from "@/components/nav-link";
 import { ProjectTree } from "@/components/project-tree";
 import { SidebarResizer } from "@/components/sidebar-resizer";
 import { RunStatusDot } from "@/components/status-badge";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { navLinkClass } from "@/lib/helpers";
 import { listNavProjects } from "@/lib/projects";
 
@@ -13,10 +14,11 @@ export function Sidebar() {
   return (
     <aside className="relative flex shrink-0 flex-col border-b bg-sidebar md:sticky md:top-0 md:h-screen md:w-[var(--sidebar-width,16rem)] md:border-r md:border-b-0">
       <SidebarResizer/>
-      <div className="flex h-14 items-center px-5">
+      <div className="flex h-14 items-center justify-between gap-3 px-5">
         <Link href="/" className="font-semibold tracking-tight">
           qa-pov
         </Link>
+        <ThemeToggle/>
       </div>
       <nav className="flex gap-0.5 px-3 md:flex-col">
         <Suspense fallback={<PrimaryLinks/>}>

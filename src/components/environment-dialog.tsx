@@ -87,11 +87,11 @@ export function EnvironmentDialog({ title, submitLabel, repoPath, branches, envi
 
           <div className="flex flex-col gap-2">
             <label className="flex w-fit cursor-pointer items-center gap-2 text-xs text-muted">
-              <input type="checkbox" checked={draft.readOnly} onChange={(event) => set({ readOnly: event.target.checked })} className="accent-foreground"/>
+              <input type="checkbox" checked={draft.readOnly} onChange={(event) => set({ readOnly: event.target.checked })} className="accent-accent"/>
               Read-only: run only tests that change no data
             </label>
             <label className="flex w-fit cursor-pointer items-center gap-2 text-xs text-muted">
-              <input type="checkbox" checked={draft.protectedPreview} onChange={(event) => set({ protectedPreview: event.target.checked })} className="accent-foreground"/>
+              <input type="checkbox" checked={draft.protectedPreview} onChange={(event) => set({ protectedPreview: event.target.checked })} className="accent-accent"/>
               Behind Vercel Deployment Protection
             </label>
             {draft.protectedPreview && <SecretInput id="dialog-bypass" label="Bypass secret" saved={false} value={draft.bypassSecret} onChange={(bypassSecret) => set({ bypassSecret })}/>}

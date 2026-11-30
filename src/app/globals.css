@@ -1,5 +1,7 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
 :root {
   color-scheme: light;
   --background: #ffffff;
@@ -9,25 +11,32 @@
   --line: #e4e4e7;
   --foreground: #18181b;
   --muted: #52525b;
-  --subtle: #a1a1aa;
+  --subtle: #6b6b74;
+  --accent: #4f46e5;
+  --accent-text: #4f46e5;
+  --accent-soft: color-mix(in oklab, var(--accent) 8%, transparent);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    --background: #202125;
-    --sidebar: #1a1b1e;
-    --panel: #27282d;
-    --hover: #2c2d33;
-    --line: #36373e;
-    --foreground: #e7e7ea;
-    --muted: #a5a5ae;
-    --subtle: #75757f;
-  }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --background: #202125;
+  --sidebar: #1a1b1e;
+  --panel: #27282d;
+  --hover: #2c2d33;
+  --line: #36373e;
+  --foreground: #e7e7ea;
+  --muted: #a5a5ae;
+  --subtle: #90909a;
+  --accent: #6366f1;
+  --accent-text: #a5b4fc;
+  --accent-soft: color-mix(in oklab, var(--accent) 20%, transparent);
 }
 
 @theme inline {
   --color-background: var(--background);
+  --color-accent: var(--accent);
+  --color-accent-text: var(--accent-text);
+  --color-accent-soft: var(--accent-soft);
   --color-sidebar: var(--sidebar);
   --color-panel: var(--panel);
   --color-hover: var(--hover);

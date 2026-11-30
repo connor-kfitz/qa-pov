@@ -98,7 +98,7 @@ function AddToSuiteForm({ data }: { data: SuitePanelData }) {
           </Select>
         </div>
         <label className="flex cursor-pointer items-center gap-2 pb-2 text-xs text-muted">
-          <input type="checkbox" name="mutates" defaultChecked={data.mutates} className="accent-foreground"/>
+          <input type="checkbox" name="mutates" defaultChecked={data.mutates} className="accent-accent"/>
           Changes data
         </label>
       </div>

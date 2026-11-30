@@ -3,7 +3,7 @@
 import { useActionState, useState, useTransition } from "react";
 import { saveJiraSettings, testJiraConnection } from "@/app/actions";
 import { Field, FormError, inputClass } from "@/components/form";
-import { buttonClass, panelClass, secondaryButtonClass } from "@/components/page-header";
+import { buttonClass, secondaryButtonClass } from "@/components/page-header";
 import { savedSecretMask } from "@/lib/helpers";
 import type { FormState, JiraSettingsData } from "@/types/dashboard.types";
 import type { LoginCheckResult } from "@/types/shared.types";
@@ -24,7 +24,7 @@ export function JiraSettings({ data }: { data: JiraSettingsData }) {
     });
 
   return (
-    <form action={formAction} className={`${panelClass} flex max-w-2xl flex-col gap-4 p-4 text-sm`}>
+    <form action={formAction} className="flex max-w-3xl flex-col gap-5 rounded-xl border p-6 text-sm">
       <input type="hidden" name="slug" value={data.slug}/>
       <div className="flex flex-col gap-1">
         <p className="font-medium">

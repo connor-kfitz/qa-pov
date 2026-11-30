@@ -3,7 +3,7 @@
 import { useActionState, useState, useTransition } from "react";
 import { saveClaudeSettings, testClaudeConnection } from "@/app/actions";
 import { Choice, Field, FormError, Select, inputClass } from "@/components/form";
-import { buttonClass, panelClass, secondaryButtonClass } from "@/components/page-header";
+import { buttonClass, secondaryButtonClass } from "@/components/page-header";
 import { claudeModeLabel, modelChoices, modelLabel, savedSecretMask } from "@/lib/helpers";
 import type { ClaudeSettingsData, FormState } from "@/types/dashboard.types";
 import type { ClaudeMode, GatewayAuth, GatewayModels, LoginCheckResult } from "@/types/shared.types";
@@ -40,7 +40,7 @@ export function ClaudeSettings({ data }: { data: ClaudeSettingsData }) {
     });
 
   return (
-    <form action={formAction} className={`${panelClass} flex max-w-2xl flex-col gap-4 p-4 text-sm`}>
+    <form action={formAction} className="flex max-w-3xl flex-col gap-5 rounded-xl border p-6 text-sm">
       <input type="hidden" name="slug" value={data.slug}/>
       <div className="flex flex-col gap-1">
         <p className="font-medium">

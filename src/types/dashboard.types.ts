@@ -340,6 +340,17 @@ export interface ChoiceProps {
   onChange?: () => void;
 }
 
+export type ThemeChoice = "system" | "light" | "dark";
+
+export type ProjectSettingsTab = "general" | "roles" | "environments" | "gates";
+
+export interface SettingsPanel {
+  id: string;
+  label: string;
+  connected?: boolean;
+  content: ReactNode;
+}
+
 export type Tone = "neutral" | "progress" | "success" | "danger" | "warning" | "info";
 
 export type StepState = "done" | "current" | "paused" | "failed" | "blocked" | "cancelled" | "pending";
