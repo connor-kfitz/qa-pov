@@ -1,7 +1,7 @@
 import { caseStatusEnum } from "@/db/schema";
 import type { ZodType } from "zod";
 import { testPlanSchema } from "@/lib/plan-schema";
-import type { CaseDraft, CommitOption, DiffLine, EditedCase, NavBranch, NavLocation, NavRun, ProjectRun, RefSuggestion, RunCostSample, RunDraft, RunEstimate, RunGroup, StepCosts, StepState, SuiteCaseOption, ThemeChoice, ProjectSettingsTab } from "@/types/dashboard.types";
+import type { CaseDraft, CommitOption, DiffLine, EditedCase, NavBranch, NavLocation, NavRun, ProjectRun, RefSuggestion, RunCostSample, RunDraft, RunEstimate, RunGroup, StepCosts, StepState, SuiteCaseOption, ThemeChoice, ProjectSettingsTab, EnvironmentReadiness } from "@/types/dashboard.types";
 import type { CriterionAnswer, PlanParseOptions, PlanParseResult, PlaywrightReport, ReportSuite, ReportedTest, SuiteCaseIdentity, TestPlan } from "@/types/runner.types";
 import type { AppConfig, CaseCounts, ClaudeCall, ClaudeConnection, ClaudeMode, ClaudeStep, EnvironmentConfig, GateStep, GatewayAuth, LoginNames, ModelChoice, Run, RunScope, RunStatus, Scenario, StepModels, CriterionStatus, JiraConnection, JiraIssue, PullRequestInfo, SuiteCase, SuiteCaseState, SuiteSelection, SuiteState, SuiteTest, TestCase, TestScope, TestType, TreeEnvironment } from "@/types/shared.types";
 
@@ -325,6 +325,22 @@ const settingsTabLabels: Record<ProjectSettingsTab, string> = {
 
 export function settingsTabLabel(tab: ProjectSettingsTab) {
   return settingsTabLabels[tab];
+}
+
+const readinessLabels: Record<EnvironmentReadiness, string> = {
+  ready: "Ready to run",
+  url: "Needs a live URL",
+  logins: "Missing logins"
+}
+
+export function environmentReadiness(hasUrl: boolean, savedLogins: number, totalLogins: number, copiesLogins: boolean): EnvironmentReadiness {
+  if (!hasUrl) return "url";
+  if (!copiesLogins && savedLogins < totalLogins) return "logins";
+  return "ready";
+}
+
+export function readinessLabel(readiness: EnvironmentReadiness) {
+  return readinessLabels[readiness];
 }
 
 export function formatShortDate(iso: string) {

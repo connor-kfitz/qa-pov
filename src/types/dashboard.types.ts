@@ -344,6 +344,8 @@ export type ThemeChoice = "system" | "light" | "dark";
 
 export type ProjectSettingsTab = "general" | "roles" | "environments" | "gates";
 
+export type EnvironmentReadiness = "ready" | "url" | "logins";
+
 export interface SettingsPanel {
   id: string;
   label: string;
